@@ -234,18 +234,50 @@ export function mergeSquadDuplicates<T extends { player: { id: number; name?: st
   return kept;
 }
 
+// Team and league name/logo lookups run several times per player and match page (about 8,000 requests an hour,
+// Nov 2026) for rows that change a few times a season. Each id is remembered for REF_TTL_MS, so an edit still shows
+// within minutes; ids not yet known (or expired) are read in one query as before. Missing ids are not remembered.
+const REF_TTL_MS = 10 * 60_000;
+const REF_MAX = 20_000;
+function refCache<T>() {
+  const m = new Map<number, { at: number; v: T }>();
+  return {
+    take(ids: number[], out: Map<number, T>): number[] {
+      const now = Date.now(), miss: number[] = [];
+      for (const id of ids) { const e = m.get(id); if (e && now - e.at < REF_TTL_MS) out.set(id, e.v); else miss.push(id); }
+      return miss;
+    },
+    put(id: number, v: T) {
+      if (m.size >= REF_MAX && !m.has(id)) m.delete(m.keys().next().value!);
+      m.delete(id); m.set(id, { at: Date.now(), v });
+    },
+  };
+}
+const teamRefs = refCache<ProTeamRef>();
+const leagueRefs = refCache<ProLeagueRef & { priority: number }>();
+
 export async function teamsById(db: Db, ids: number[]): Promise<Map<number, ProTeamRef>> {
   const uniq = [...new Set(ids.filter((n) => Number.isFinite(n)))];
-  if (!uniq.length) return new Map();
-  const rows = await selectIn<any>(db, 'pro_teams', TEAM_COLS, 'id', uniq);
-  return new Map(rows.map((t) => [t.id, teamRef(t)]));
+  const out = new Map<number, ProTeamRef>();
+  if (!uniq.length) return out;
+  const miss = teamRefs.take(uniq, out);
+  if (miss.length) {
+    const rows = await selectIn<any>(db, 'pro_teams', TEAM_COLS, 'id', miss);
+    for (const t of rows) { const ref = teamRef(t); teamRefs.put(t.id, ref); out.set(t.id, ref); }
+  }
+  return out;
 }
 
 export async function leaguesById(db: Db, ids: number[]): Promise<Map<number, ProLeagueRef & { priority: number }>> {
   const uniq = [...new Set(ids)];
-  if (!uniq.length) return new Map();
-  const rows = await selectIn<any>(db, 'pro_leagues', LEAGUE_COLS + ',priority', 'id', uniq);
-  return new Map(rows.map((l) => [l.id, { ...leagueRef(l), priority: l.priority }]));
+  const out = new Map<number, ProLeagueRef & { priority: number }>();
+  if (!uniq.length) return out;
+  const miss = leagueRefs.take(uniq, out);
+  if (miss.length) {
+    const rows = await selectIn<any>(db, 'pro_leagues', LEAGUE_COLS + ',priority', 'id', miss);
+    for (const l of rows) { const ref = { ...leagueRef(l), priority: l.priority }; leagueRefs.put(l.id, ref); out.set(l.id, ref); }
+  }
+  return out;
 }
 
 export async function league(db: Db, slug: string, season?: number | null) {
