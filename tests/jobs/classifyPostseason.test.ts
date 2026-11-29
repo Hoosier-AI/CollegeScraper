@@ -46,6 +46,17 @@ describe('planPostseason', () => {
     expect(plan(stale).patches.get('x')).toMatchObject({ postseason: false, postseason_source: null, tournament: null, conference_game: true });
   });
 
+  it('D2/D3: a game the conference table counts as a regular game stays one (D1 is left as it was)', () => {
+    // A and D's table rows count four conference games: the 11-06 A-D game was their last regular game, not a semifinal.
+    // (Only some teams have a row, so the bracket itself is found from the games, as for most D3 conferences.)
+    const official = ['A', 'D'].map((p) => ({ program_id: p, conf_w: 2, conf_l: 2, conf_t: 0, rank: null }));
+    const run = (division: string) => planPostseason({ games: season, members: members.map((m) => ({ ...m, division })), conferences, official, pk: new Map([['f', 'B']]), asOf: '2026-11-16' }).patches;
+    const d3 = run('d3');
+    expect(d3.has('s1')).toBe(false);
+    expect(d3.get('s2')).toMatchObject({ postseason: true });
+    expect(run('d1').get('s1')).toMatchObject({ postseason: true });
+  });
+
   it('a level final: the NCAA field settles it when only one finalist is in it', () => {
     const ncaa = [game('n1', '2026-11-20', 'B', 'Z', 2, 0, { postseason: true, postseason_source: 'ncaa', bracket_slot: 101, conference_game: false })];
     const { tournaments, patches } = plan([...season, ...ncaa], new Map([['f', 'A']]));

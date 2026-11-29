@@ -1,4 +1,4 @@
-// classify-postseason: mark Division I conference-tournament games (src/college/postseason.ts) and settle level
+// classify-postseason: mark conference-tournament games (all divisions; D2/D3 since 2026-11-29) (src/college/postseason.ts) and settle level
 // knockout games on penalties. NCAA tournament games are marked by sweep-scoreboard from NCAA.com's own flags
 // (postseason_source 'ncaa') and are only given their shootout winners here. Runs first in reconcile-games, so its
 // conference flag (same conference, not postseason) leaves tournament games out of the conference tables, and in the
@@ -44,10 +44,10 @@ export function pkWinners(rows: { game_id: string; program_id: string; source: s
   return out;
 }
 
-/** The tournament fields each D1 game should have. Pure, given the season's games, membership and tables. */
+/** The tournament fields each game should have. Pure, given the season's games, membership and tables. */
 export function planPostseason(input: {
   games: Row[];
-  members: { program_id: string; conference_id: string; gender: string }[];
+  members: { program_id: string; conference_id: string; gender: string; division?: string }[];
   conferences: { id: string; name: string; short_name: string | null }[];
   official: { program_id: string; conf_w: number | null; conf_l: number | null; conf_t: number | null; rank: number | null }[];
   pk: Map<string, string>;
@@ -56,6 +56,7 @@ export function planPostseason(input: {
   const want = new Map<string, Record<string, unknown>>();
   const groups = new Map<string, string[]>();
   for (const m of input.members) { const k = `${m.conference_id}|${m.gender}`; groups.set(k, [...(groups.get(k) ?? []), m.program_id]); }
+  const d1 = new Set(input.members.filter((m) => !m.division || m.division === 'd1').map((m) => m.program_id));
   const conf = new Map(input.conferences.map((c) => [c.id, c]));
   const confOf = new Map(input.members.map((m) => [m.program_id, m.conference_id]));
   const byId = new Map(input.games.map((g) => [g.id, g]));
@@ -89,6 +90,22 @@ export function planPostseason(input: {
       const inH = field.has(lg.home_program_id), inA = field.has(lg.away_program_id);
       if (inH !== inA) { t.champion = inH ? lg.home_program_id : lg.away_program_id; last.shootoutWinner = t.champion; t.finalShootout = null; }
     }
+    // D2/D3 only: the conference's own table is the check on a late regular-season game taken for a tournament game. A
+    // game is left as a regular game when marking it would leave either side with fewer conference games than the
+    // table counts (2026: 6 of 438 records otherwise went from matching the table to one game short). D1 is left as it
+    // was (its tournaments pass the bracket checks; one Pac-12 table there is short a game either way).
+    const regular = new Map<string, number>();
+    for (const g of games) if (played(g)) for (const s of [g.home, g.away]) regular.set(s, (regular.get(s) ?? 0) + 1);
+    const tIds = new Set(t.games.map((tg) => tg.id));
+    for (const g of games) if (tIds.has(g.id) && played(g)) for (const s of [g.home, g.away]) regular.set(s, (regular.get(s) ?? 0) - 1);
+    const short = (s: string) => !d1.has(s) && officialGp.has(s) && (regular.get(s) ?? 0) < officialGp.get(s)!;
+    const keep = new Set<string>();
+    for (const g of games) if (tIds.has(g.id) && (short(g.home) || short(g.away))) {
+      keep.add(g.id);
+      for (const s of [g.home, g.away]) regular.set(s, (regular.get(s) ?? 0) + 1);
+    }
+    if (keep.size) t.games = t.games.filter((tg) => !keep.has(tg.id));
+    if (!t.games.length) continue;
     tournaments.push({ ...t, conference, gender });
     const c = conf.get(conference);
     const name = `${c?.short_name ?? c?.name ?? 'Conference'} Tournament`;
@@ -128,12 +145,12 @@ export function planPostseason(input: {
   return { patches, tournaments };
 }
 
-/** Classify one season (D1). Returns counts; writes only changed rows. */
+/** Classify one season (D1, D2 and D3). Returns counts; writes only changed rows. */
 export async function classifySeason(db: Db, season: number, inc: (k: string, n?: number) => void): Promise<void> {
   const today = eastern().date;
   const asOf = `${season}-12-31` < today ? `${season}-12-31` : today;
   const [seasons, programs, conferences, official, games] = await Promise.all([
-    selectAll<{ program_id: string; conference_id: string | null; division: string; ncaa_member: boolean }>(db, 'college_program_seasons', 'program_id,conference_id,division,ncaa_member', (q) => q.eq('season', season).eq('division', 'd1').order('program_id')),
+    selectAll<{ program_id: string; conference_id: string | null; division: string; ncaa_member: boolean }>(db, 'college_program_seasons', 'program_id,conference_id,division,ncaa_member', (q) => q.eq('season', season).in('division', ['d1', 'd2', 'd3']).order('program_id')),
     selectAll<{ id: string; gender: string }>(db, 'college_programs', 'id,gender', (q) => q.order('id')),
     selectAll<{ id: string; name: string; short_name: string | null }>(db, 'college_conferences', 'id,name,short_name', (q) => q.order('id')),
     selectAll<any>(db, 'college_standings', 'program_id,conf_w,conf_l,conf_t,rank', (q) => q.eq('season', season).eq('source', 'conference').order('program_id')),
@@ -142,7 +159,7 @@ export async function classifySeason(db: Db, season: number, inc: (k: string, n?
   const gender = new Map(programs.map((p) => [p.id, p.gender]));
   const indep = new Set(conferences.filter((c) => /independent/i.test(c.name)).map((c) => c.id));
   const members = seasons.filter((s) => s.ncaa_member !== false && s.conference_id && !indep.has(s.conference_id) && gender.has(s.program_id))
-    .map((s) => ({ program_id: s.program_id, conference_id: s.conference_id!, gender: gender.get(s.program_id)! }));
+    .map((s) => ({ program_id: s.program_id, conference_id: s.conference_id!, gender: gender.get(s.program_id)!, division: s.division }));
   // Shootout goals for level finals that could be knockout games (late season: from the last week of October).
   const level = games.filter((g) => g.status === 'final' && g.home_score != null && g.home_score === g.away_score && g.game_date >= `${season}-10-20`).map((g) => g.id);
   const pkRows: { game_id: string; program_id: string; source: string; shootout_goals: number | null }[] = [];
