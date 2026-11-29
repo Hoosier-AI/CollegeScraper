@@ -43,6 +43,7 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
   }
   await repairFixtures(ctx, season);
   await repairOrientation(ctx, season, ctx.params.all ? {} : { sinceDays: 3 });
+  await mergeDuplicateGames(ctx, season);
   let games = await selectAll<G>(db, 'college_games', 'id,status,home_program_id,away_program_id,home_score,away_score,source_of_truth,site_fetched_at,ncaa_fetched_at,conference_game,postseason,tournament,ncaa_contest_id',
     (q) => { q = q.eq('season', season).eq('status', 'final'); return ctx.params.all ? q : q.or(`source_of_truth.is.null,site_fetched_at.gte.${new Date(Date.now() - 3 * 86400000).toISOString()},ncaa_fetched_at.gte.${new Date(Date.now() - 3 * 86400000).toISOString()}`); });
   if (programIds) games = games.filter((g) => (g.home_program_id && programIds!.includes(g.home_program_id)) || (g.away_program_id && programIds!.includes(g.away_program_id)));
@@ -259,6 +260,50 @@ async function moveFittingRows(db: JobContext['db'], ctx: JobContext, gameId: st
     if (h.goals !== awayScore || a.goals !== homeScore) continue;
     await moveSourceRows(db, gameId, source, homeId, awayId);
     ctx.inc(`orientation_rows_moved_${source}`);
+  }
+}
+
+/**
+ * A rescheduled game kept twice: the row from the old schedule date with its result, beside the row NCAA.com linked
+ * on the date it was played (same two programs, the same score from each side, one to three days apart, neither a
+ * tournament game). The unlinked row goes; box-score sources only it has move to the linked row first. 2026: 20
+ * pairs, each counted twice in both teams' records (Chowan's 9-5-2 was 11-5-2).
+ */
+export async function mergeDuplicateGames(ctx: JobContext, season: number): Promise<void> {
+  const db = ctx.db;
+  const games = await selectAll<{ id: string; game_date: string; home_program_id: string; away_program_id: string; home_score: number; away_score: number; ncaa_contest_id: number | null; postseason: boolean; site_game_refs: Record<string, string> | null }>(db, 'college_games',
+    'id,game_date,home_program_id,away_program_id,home_score,away_score,ncaa_contest_id,postseason,site_game_refs',
+    (q) => q.eq('season', season).eq('status', 'final').not('home_program_id', 'is', null).not('away_program_id', 'is', null).not('home_score', 'is', null).not('away_score', 'is', null));
+  const byPair = new Map<string, typeof games>();
+  for (const g of games) { const k = [g.home_program_id, g.away_program_id].sort().join('|'); byPair.set(k, [...(byPair.get(k) ?? []), g]); }
+  const days = (a: string, b: string) => Math.abs(Date.parse(`${a}T00:00:00Z`) - Date.parse(`${b}T00:00:00Z`)) / 86400_000;
+  const scoreFor = (g: (typeof games)[number], pid: string) => (g.home_program_id === pid ? `${g.home_score}-${g.away_score}` : `${g.away_score}-${g.home_score}`);
+  for (const list of byPair.values()) {
+    if (list.length < 2) continue;
+    for (const dup of list.filter((g) => !g.ncaa_contest_id && !g.postseason)) {
+      const keepers = list.filter((k) => k.id !== dup.id && k.ncaa_contest_id && !k.postseason && days(k.game_date, dup.game_date) >= 1 && days(k.game_date, dup.game_date) <= 3 && scoreFor(k, dup.home_program_id) === scoreFor(dup, dup.home_program_id));
+      if (keepers.length !== 1) continue;
+      const keep = keepers[0]!;
+      const swapped = keep.home_program_id !== dup.home_program_id;
+      for (const table of ['college_game_team_stats', 'college_game_player_stats', 'college_game_events', 'college_game_raw'] as const) {
+        const have = new Set((await selectAll<{ source: string }>(db, table, 'source', (q) => q.eq('game_id', keep.id))).map((r) => r.source));
+        const rows = await selectAll<Record<string, unknown>>(db, table, '*', (q) => q.eq('game_id', dup.id));
+        const move = rows.filter((r) => !have.has(r.source as string)).map((r) => {
+          const x: Record<string, unknown> = { ...r, game_id: keep.id };
+          if (table === 'college_game_team_stats') x.is_home = r.program_id === keep.home_program_id;
+          if (table === 'college_game_events') { delete x.id; if (swapped && r.home_score != null) { x.home_score = r.away_score; x.away_score = r.home_score; } }
+          return x;
+        });
+        if (!move.length) continue;
+        const ins = await db.from(table).insert(move);
+        if (ins.error) throw new Error(`${table} move: ${ins.error.message}`);
+      }
+      await updateGame(db, keep.id, { site_game_refs: { ...(dup.site_game_refs ?? {}), ...(keep.site_game_refs ?? {}) } });
+      const del = await db.from('college_games').delete().eq('id', dup.id);
+      if (del.error) throw new Error(`delete duplicate ${dup.id}: ${del.error.message}`);
+      list.splice(list.indexOf(dup), 1);
+      ctx.inc('duplicate_games_merged');
+    }
   }
 }
 
