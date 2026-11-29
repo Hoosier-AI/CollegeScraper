@@ -96,6 +96,8 @@ async function collegeChecks(db: Db, season: number): Promise<AuditRow[]> {
   return out;
 }
 
+const PROVIDER_LAG_MS = 24 * 3600_000;
+
 /** The US leagues' current seasons: provider totals against the sum of the provider's own match lines, and goals
  *  against American Soccer Analysis where it covers the league. */
 async function proChecks(db: Db): Promise<AuditRow[]> {
@@ -103,14 +105,20 @@ async function proChecks(db: Db): Promise<AuditRow[]> {
   const leagues = await selectAll<any>(db, 'pro_leagues', 'id,name,current_season', (q) => q.eq('enabled', true).eq('scope', 'club').eq('country', 'USA').eq('type', 'league').not('current_season', 'is', null));
   const pairs: Record<string, { ours: number | null; theirs: number; who: string }[]> = { goals: [], assists: [], minutes: [], asa_goals: [] };
   for (const l of leagues) {
-    const prov = await selectAll<any>(db, 'pro_player_season_stats', 'player_id,team_id,goals,assists,minutes', (q) => q.eq('league_id', l.id).eq('season', l.current_season).eq('source', 'provider'));
+    const prov = await selectAll<any>(db, 'pro_player_season_stats', 'player_id,team_id,goals,assists,minutes,computed_at', (q) => q.eq('league_id', l.id).eq('season', l.current_season).eq('source', 'provider'));
     if (!prov.length) continue;
-    const fixtures = await selectAll<any>(db, 'pro_fixtures', 'id', (q) => q.eq('league_id', l.id).eq('season', l.current_season).eq('status', 'final'));
-    const lines = fixtures.length ? await selectIn<any>(db, 'pro_fixture_players', 'player_id,team_id,goals,assists,minutes,from_events', 'fixture_id', fixtures.map((f) => f.id)) : [];
-    const sum = new Map<string, { goals: number; assists: number; minutes: number }>();
-    for (const x of lines) { if (x.player_id == null) continue; const k = `${x.player_id}|${x.team_id}`; const s = sum.get(k) ?? { goals: 0, assists: 0, minutes: 0 }; s.goals += x.goals ?? 0; s.assists += x.assists ?? 0; s.minutes += x.minutes ?? 0; sum.set(k, s); }
+    const fixtures = await selectAll<any>(db, 'pro_fixtures', 'id,kickoff', (q) => q.eq('league_id', l.id).eq('season', l.current_season).eq('status', 'final'));
+    const kickoff = new Map(fixtures.map((f) => [f.id, Date.parse(f.kickoff)]));
+    const lines = fixtures.length ? await selectIn<any>(db, 'pro_fixture_players', 'fixture_id,player_id,team_id,goals,assists,minutes,from_events', 'fixture_id', fixtures.map((f) => f.id)) : [];
+    const byPlayer = new Map<string, any[]>();
+    for (const x of lines) { if (x.player_id == null) continue; const k = `${x.player_id}|${x.team_id}`; const a = byPlayer.get(k); if (a) a.push(x); else byPlayer.set(k, [x]); }
     for (const p of prov) {
-      const s = sum.get(`${p.player_id}|${p.team_id}`); if (!s) continue;
+      // The provider's season totals run about a day behind its match lines (MLS, Nov 2026: 78% agree on minutes counting
+      // every final, 95% counting the games played a day or more before the row was refreshed), so only those count.
+      const ls = byPlayer.get(`${p.player_id}|${p.team_id}`); if (!ls) continue;
+      const cut = p.computed_at ? Date.parse(p.computed_at) - PROVIDER_LAG_MS : Infinity;
+      const s = { goals: 0, assists: 0, minutes: 0 };
+      for (const x of ls) if ((kickoff.get(x.fixture_id) ?? 0) < cut) { s.goals += x.goals ?? 0; s.assists += x.assists ?? 0; s.minutes += x.minutes ?? 0; }
       const who = `${l.name}: ${p.player_id}`;
       pairs.goals!.push({ ours: s.goals, theirs: p.goals ?? 0, who }); pairs.assists!.push({ ours: s.assists, theirs: p.assists ?? 0, who }); pairs.minutes!.push({ ours: s.minutes, theirs: p.minutes ?? 0, who });
     }
