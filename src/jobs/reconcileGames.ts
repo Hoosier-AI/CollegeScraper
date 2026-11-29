@@ -1,7 +1,7 @@
 // Choose source_of_truth per final game: 'site' when the school box score validated, else 'ncaa'.
 import { registerJob, type JobContext } from './runner.js';
 import { selectAll, kvSet } from '../db/client.js';
-import { updateGame, listProgramSeasons, isOthersFixture } from '../db/repos.js';
+import { updateGame, listProgramSeasons, isOthersFixture, relinkGamePlayers } from '../db/repos.js';
 import { currentSeason, eastern } from './seasons.js';
 import { classifySeason } from './classifyPostseason.js';
 
@@ -42,6 +42,7 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
     ctx.inc('preseason_exhibitions_deleted', pre.length);
   }
   await repairFixtures(ctx, season);
+  await repairOrientation(ctx, season, ctx.params.all ? {} : { sinceDays: 3 });
   let games = await selectAll<G>(db, 'college_games', 'id,status,home_program_id,away_program_id,home_score,away_score,source_of_truth,site_fetched_at,ncaa_fetched_at,conference_game,postseason,tournament,ncaa_contest_id',
     (q) => { q = q.eq('season', season).eq('status', 'final'); return ctx.params.all ? q : q.or(`source_of_truth.is.null,site_fetched_at.gte.${new Date(Date.now() - 3 * 86400000).toISOString()},ncaa_fetched_at.gte.${new Date(Date.now() - 3 * 86400000).toISOString()}`); });
   if (programIds) games = games.filter((g) => (g.home_program_id && programIds!.includes(g.home_program_id)) || (g.away_program_id && programIds!.includes(g.away_program_id)));
@@ -74,23 +75,7 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
     if (!sh || !sa || sh.goals == null || sa.goals == null) continue;
     if (sh.goals === g.home_score && sa.goals === g.away_score) continue;
     if (sh.goals !== g.away_score || sa.goals !== g.home_score) continue;
-    // program_id is a foreign key, so the rows are re-inserted with the sides exchanged (no placeholder id).
-    const flip = (pid: string | null) => (pid === g.home_program_id ? g.away_program_id : pid === g.away_program_id ? g.home_program_id : pid);
-    for (const table of ['college_game_team_stats', 'college_game_player_stats', 'college_game_events'] as const) {
-      const rows = await selectAll<Record<string, unknown>>(db, table, '*', (q) => q.eq('game_id', g.id).eq('source', 'site'));
-      if (!rows.length) continue;
-      const del = await db.from(table).delete().eq('game_id', g.id).eq('source', 'site');
-      if (del.error) throw new Error(`${table} delete: ${del.error.message}`);
-      const next = rows.map((r) => {
-        const x: Record<string, unknown> = { ...r, program_id: flip(r.program_id as string | null) };
-        if (table === 'college_game_team_stats') x.is_home = x.program_id === g.home_program_id;
-        if (table === 'college_game_events' && r.home_score != null) { x.home_score = r.away_score; x.away_score = r.home_score; }
-        if (table === 'college_game_events') delete x.id;
-        return x;
-      });
-      const ins = await db.from(table).insert(next);
-      if (ins.error) throw new Error(`${table} insert: ${ins.error.message}`);
-    }
+    await moveSourceRows(db, g.id, 'site', g.home_program_id, g.away_program_id);
     [sh.program_id, sa.program_id] = [sa.program_id, sh.program_id]; sh.is_home = false; sa.is_home = true;
     ctx.inc('site_box_sides_swapped');
   }
@@ -188,6 +173,95 @@ registerJob('reconcile-games', reconcileGames);
  *  - a game whose day is over with both scores stored but still "scheduled" (a school that had not posted the
  *    result yet used to overwrite the opponent's final): marked final.
  */
+/** Move one source's rows of a game (team stats, player lines, event sides) to the other program. program_id is a
+ *  foreign key, so the rows are re-inserted with the sides exchanged (no placeholder id). */
+async function moveSourceRows(db: JobContext['db'], gameId: string, source: string, homeId: string, awayId: string): Promise<void> {
+  const flip = (pid: string | null) => (pid === homeId ? awayId : pid === awayId ? homeId : pid);
+  for (const table of ['college_game_team_stats', 'college_game_player_stats', 'college_game_events'] as const) {
+    const rows = await selectAll<Record<string, unknown>>(db, table, '*', (q) => q.eq('game_id', gameId).eq('source', source));
+    if (!rows.length) continue;
+    const del = await db.from(table).delete().eq('game_id', gameId).eq('source', source);
+    if (del.error) throw new Error(`${table} delete: ${del.error.message}`);
+    const next = rows.map((r) => {
+      const x: Record<string, unknown> = { ...r, program_id: flip(r.program_id as string | null) };
+      if (table === 'college_game_team_stats') x.is_home = x.program_id === homeId;
+      if (table === 'college_game_events' && r.home_score != null) { x.home_score = r.away_score; x.away_score = r.home_score; }
+      if (table === 'college_game_events') delete x.id;
+      return x;
+    });
+    const ins = await db.from(table).insert(next);
+    if (ins.error) throw new Error(`${table} insert: ${ins.error.message}`);
+  }
+}
+
+/**
+ * A fixture created from a school schedule with home and away the wrong way round (the "at" was missed): NCAA.com's
+ * box score names each side's school, so when it lists our two programs the other way round and its score is ours in
+ * its order, the fixture's sides are exchanged (the score already follows NCAA.com). Each source's team rows that then
+ * fit only the other way round are moved across with their player lines and events. 2026: 24 games, 20 of them with
+ * the winner reversed in our records (FDU's 8-0 win at Delaware State was a loss).
+ */
+export async function repairOrientation(ctx: JobContext, season: number, o: { sinceDays?: number; gameIds?: string[] } = {}): Promise<void> {
+  const db = ctx.db;
+  const games = await selectAll<{ id: string; game_date: string; home_program_id: string; away_program_id: string; home_name: string | null; away_name: string | null; home_seed: number | null; away_seed: number | null; home_score: number | null; away_score: number | null }>(db, 'college_games',
+    'id,game_date,home_program_id,away_program_id,home_name,away_name,home_seed,away_seed,home_score,away_score',
+    (q) => q.eq('season', season).eq('status', 'final').not('ncaa_contest_id', 'is', null).not('home_program_id', 'is', null).not('away_program_id', 'is', null));
+  if (!games.length) return;
+  const byId = new Map(games.map((g) => [g.id, g]));
+  // Reading the side names out of every stored NCAA.com box score is slow (16,600 large rows a season): a normal run
+  // looks at the ones fetched in the last few days, a full run (all) or a list of games at those only.
+  type Raw = { game_id: string; rh: string | null; ra: string | null; rhs: string | null; ras: string | null };
+  const RAW_COLS = 'game_id,rh:payload->home->>ncaaSeo,ra:payload->away->>ncaaSeo,rhs:payload->home->>score,ras:payload->away->>score';
+  const raw: Raw[] = [];
+  if (o.gameIds) {
+    for (let i = 0; i < o.gameIds.length; i += 100) raw.push(...await selectAll<Raw>(db, 'college_game_raw', RAW_COLS, (q) => q.eq('source', 'ncaa').in('game_id', o.gameIds!.slice(i, i + 100))));
+  } else {
+    const since = o.sinceDays ? new Date(Date.now() - o.sinceDays * 86400_000).toISOString() : null;
+    raw.push(...await selectAll<Raw>(db, 'college_game_raw', RAW_COLS, (q) => (since ? q.eq('source', 'ncaa').gte('fetched_at', since) : q.eq('source', 'ncaa'))));
+  }
+  const seoOf = new Map((await selectAll<{ id: string; school_seo: string }>(db, 'college_programs', 'id,school_seo', (q) => q.order('id'))).map((p) => [p.id, p.school_seo]));
+  for (const r of raw) {
+    const g = byId.get(r.game_id); if (!g || !r.rh || !r.ra) continue;
+    const hs = seoOf.get(g.home_program_id), as = seoOf.get(g.away_program_id);
+    if (!hs || !as || hs === as || r.rh !== as || r.ra !== hs) continue;
+    if (r.rhs == null || r.ras == null || Number(r.rhs) !== g.home_score || Number(r.ras) !== g.away_score) continue;
+    const homeId = g.away_program_id, awayId = g.home_program_id;
+    // The other school's schedule often made its own row for the game the right way round, which then never got a
+    // result (FDU at Delaware State, 2026). An empty one (no score, no NCAA.com link, no stats) gives way; one with
+    // data is left for a person to look at.
+    const { data: twins } = await db.from('college_games').select('id,status,home_score,ncaa_contest_id').eq('game_date', g.game_date).eq('home_program_id', homeId).eq('away_program_id', awayId);
+    let blocked = false;
+    for (const t of (twins ?? []) as { id: string; status: string; home_score: number | null; ncaa_contest_id: number | null }[]) {
+      const { count } = await db.from('college_game_team_stats').select('game_id', { count: 'exact', head: true }).eq('game_id', t.id);
+      const empty = t.status !== 'final' && t.home_score == null && t.ncaa_contest_id == null && !count;
+      if (!empty) { blocked = true; break; }
+      const del = await db.from('college_games').delete().eq('id', t.id);
+      if (del.error) { blocked = true; break; }
+      ctx.inc('orientation_empty_twin_deleted');
+    }
+    if (blocked) { ctx.inc('orientation_blocked'); continue; }
+    await updateGame(db, g.id, { home_program_id: homeId, away_program_id: awayId, home_name: g.away_name, away_name: g.home_name, home_seed: g.away_seed, away_seed: g.home_seed });
+    ctx.inc('orientation_fixed');
+    if (g.home_score !== g.away_score) await moveFittingRows(db, ctx, g.id, homeId, awayId, g.home_score!, g.away_score!);
+    // Player lines matched while the sides were swapped point at the other school's players.
+    const rl = await relinkGamePlayers(db, g.id, season);
+    ctx.inc('orientation_players_relinked', rl.relinked); ctx.inc('orientation_players_created', rl.created); ctx.inc('orientation_bogus_players_removed', rl.removed);
+  }
+}
+
+/** Each source's team rows that fit the score only the other way round move across with their lines and events. */
+async function moveFittingRows(db: JobContext['db'], ctx: JobContext, gameId: string, homeId: string, awayId: string, homeScore: number, awayScore: number): Promise<void> {
+  const team = await selectAll<{ program_id: string; source: string; goals: number | null }>(db, 'college_game_team_stats', 'program_id,source,goals', (q) => q.eq('game_id', gameId));
+  for (const source of [...new Set(team.map((t) => t.source))]) {
+    const h = team.find((t) => t.source === source && t.program_id === homeId), a = team.find((t) => t.source === source && t.program_id === awayId);
+    if (!h || !a || h.goals == null || a.goals == null) continue;
+    if (h.goals === homeScore && a.goals === awayScore) continue;
+    if (h.goals !== awayScore || a.goals !== homeScore) continue;
+    await moveSourceRows(db, gameId, source, homeId, awayId);
+    ctx.inc(`orientation_rows_moved_${source}`);
+  }
+}
+
 export async function repairFixtures(ctx: JobContext, season: number): Promise<void> {
   const db = ctx.db;
   const today = eastern().date;

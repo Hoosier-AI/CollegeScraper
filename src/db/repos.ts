@@ -271,7 +271,11 @@ export function boxScoreHeaderPatch(box: BoxScore, source: 'site' | 'ncaa', opts
   if (opts.provisional) return { live_stats_at: now };
   const patch: Record<string, unknown> = { [source === 'site' ? 'site_fetched_at' : 'ncaa_fetched_at']: now };
   if (source === 'ncaa') patch.live_stats_at = null;
-  if (box.status === 'final') Object.assign(patch, { status: 'final', home_score: box.home.score, away_score: box.away.score, overtime: box.overtime, shootout: box.shootout });
+  // NCAA.com's header has read 0-0 over a box score whose own team totals carry the goals (four 2026 games, e.g. Barry
+  // 3-2 Rollins): a 0-0 header gives way to the totals when they have goals.
+  const th = box.home.totals?.goals, ta = box.away.totals?.goals;
+  const zeroHeader = box.home.score === 0 && box.away.score === 0 && th != null && ta != null && th + ta > 0;
+  if (box.status === 'final') Object.assign(patch, { status: 'final', home_score: zeroHeader ? th : box.home.score, away_score: zeroHeader ? ta : box.away.score, overtime: box.overtime, shootout: box.shootout });
   if (source === 'site') {
     // postseason / tournament are not taken from school box scores: most never set them, so writing them only reset
     // what NCAA.com's championship flags and classify-postseason (src/college/postseason.ts) had marked.
@@ -523,6 +527,48 @@ export async function writeSchedule(db: Db, input: ScheduleWriteInput): Promise<
     gameIds.set(`${e.boxScoreUrl ?? ''}|${e.date}`, game.id);
   }
   return { created, updated, unresolvedOpponents: [...new Set(unresolved)], gameIds };
+}
+
+/**
+ * A game's player lines whose identity belongs to the other side's program (lines matched while the fixture's sides
+ * were the wrong way round): each is matched again against its own program's roster by name and jersey, or given a
+ * box-score-only identity there; the old box-score-only identities left without a game are removed.
+ */
+export async function relinkGamePlayers(db: Db, gameId: string, season: number): Promise<{ relinked: number; created: number; removed: number }> {
+  const lines = await selectAll<any>(db, 'college_game_player_stats', 'program_id,source,source_key,player_season_id,first_name,last_name,jersey,position,college_player_seasons(program_id,source)', (q) => q.eq('game_id', gameId).not('player_season_id', 'is', null));
+  const wrong = lines.filter((l) => l.college_player_seasons && l.college_player_seasons.program_id !== l.program_id);
+  if (!wrong.length) return { relinked: 0, created: 0, removed: 0 };
+  const rosters = new Map<string, StatLineCandidate[]>();
+  const old = new Map<string, string>(); // old player_season_id -> its source
+  let relinked = 0, created = 0, removed = 0;
+  for (const l of wrong) {
+    if (!rosters.has(l.program_id)) rosters.set(l.program_id, (await statLineCandidates(db, l.program_id, season)).filter((c) => c.playerSeasonId !== l.player_season_id));
+    const line: PlayerStatLine = { ...emptyLine(l.source_key, l.first_name ?? '', l.last_name ?? ''), jersey: l.jersey, position: l.position };
+    const m = matchStatLine(line, rosters.get(l.program_id)!);
+    let next = m?.playerSeasonId ?? null;
+    if (!next) { next = await createBoxscoreOnlyPlayer(db, l.program_id, season, line); created += 1; rosters.get(l.program_id)!.push({ playerSeasonId: next, nameKey: nameKey(line.firstName, line.lastName), firstName: line.firstName, lastName: line.lastName, jersey: line.jersey }); }
+    const { error } = await db.from('college_game_player_stats').update({ player_season_id: next }).eq('game_id', gameId).eq('program_id', l.program_id).eq('source', l.source).eq('source_key', l.source_key);
+    if (error) throw new Error(`relink line ${l.source_key}: ${error.message}`);
+    // Events credit players by identity too.
+    await db.from('college_game_events').update({ player_season_id: next }).eq('game_id', gameId).eq('player_season_id', l.player_season_id);
+    await db.from('college_game_events').update({ assist_player_season_id: next }).eq('game_id', gameId).eq('assist_player_season_id', l.player_season_id);
+    old.set(l.player_season_id, l.college_player_seasons.source);
+    relinked += 1;
+  }
+  for (const [id, source] of old) {
+    if (source !== 'boxscore_only') continue;
+    const { count } = await db.from('college_game_player_stats').select('game_id', { count: 'exact', head: true }).eq('player_season_id', id);
+    if (count) continue;
+    const { data: ps } = await db.from('college_player_seasons').select('player_id').eq('id', id).maybeSingle();
+    await db.from('college_player_season_stats').delete().eq('player_season_id', id);
+    await db.from('college_site_season_stats').delete().eq('player_season_id', id);
+    await db.from('college_player_honors').delete().eq('player_season_id', id);
+    const del = await db.from('college_player_seasons').delete().eq('id', id);
+    if (del.error) { log.warn({ id, err: del.error.message }, 'relink: old identity kept'); continue; }
+    if (ps?.player_id) { const { count: left } = await db.from('college_player_seasons').select('id', { count: 'exact', head: true }).eq('player_id', ps.player_id); if (!left) await db.from('college_players').delete().eq('id', ps.player_id); }
+    removed += 1;
+  }
+  return { relinked, created, removed };
 }
 
 /**

@@ -22,4 +22,10 @@ describe('boxScoreHeaderPatch', () => {
     expect('postseason' in p).toBe(false);
     expect('tournament' in p).toBe(false);
   });
+  it('a 0-0 header gives way to team totals that carry goals', () => {
+    const b = { ...box('final'), home: { score: 0, totals: { goals: 3 } }, away: { score: 0, totals: { goals: 2 } } } as unknown as BoxScore;
+    expect(boxScoreHeaderPatch(b, 'ncaa', {}, NOW)).toMatchObject({ home_score: 3, away_score: 2 });
+    const level = { ...box('final'), home: { score: 0, totals: { goals: 0 } }, away: { score: 0, totals: { goals: 0 } } } as unknown as BoxScore;
+    expect(boxScoreHeaderPatch(level, 'ncaa', {}, NOW)).toMatchObject({ home_score: 0, away_score: 0 });
+  });
 });
