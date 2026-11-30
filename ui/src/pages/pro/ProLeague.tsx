@@ -20,6 +20,7 @@ import { useSection } from '../../lib/section';
 import { ProHero, StatTile } from '../../components/pro/Hero';
 import { Bracket, BracketCard, type BracketData, type BracketGame } from '../../components/Bracket';
 import { AdvancedLeaders, ExpectedTable, type AdvLeaderLine, type ExpectedLine, type SourceCredit } from '../../components/pro/Advanced';
+import { dimWhile } from '../../lib/query';
 
 interface TeamLine { team: ProTeamRef; played: number; w: number; d: number; l: number; gf: number; ga: number; clean_sheets: number; shots: number | null; shots_on: number | null; corners: number | null; fouls: number | null; yellow: number | null; red: number | null; possession: number | null }
 interface LeagueData { league: ProLeagueRef & { current_season: number | null }; season: number | null; seasons: number[]; standings: { name: string; rows: ProStandingRow[] }[]; results: ProMatch[]; fixtures: ProMatch[]; scorers: ProLeader[]; assists: ProLeader[]; teams: number;
@@ -178,7 +179,7 @@ export default function ProLeague() {
   const [rawTab] = useUrlState('tab', '', { allow: ['', 'table', 'knockout', 'matches', 'players', 'week', 'teams', 'news', 'history', ...Object.keys(OLD_TAB)] });
   const [round, setRound] = useUrlState('round');
   const [tview, setTview] = useUrlState('view', 'all', { allow: ['all', 'home', 'away', 'form'] }) as [TableViewKey, (v: string) => void];
-  const q = useQuery({ queryKey: ['pro-league', slug, seasonParam], queryFn: () => api<LeagueData>(`/api/pro/leagues/${slug}${qs({ season: seasonParam })}`), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 1 });
+  const q = useQuery({ queryKey: ['pro-league', slug, seasonParam], queryFn: () => api<LeagueData>(`/api/pro/leagues/${slug}${qs({ season: seasonParam })}`), placeholderData: (prev, pq) => (pq?.queryKey[1] === slug ? prev : undefined), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 1 });
   // Team of the week: a tab only where the matches have player ratings (the latest round, shared with the tab).
   const lid = q.data?.league.id, lseason = q.data?.season;
   const totw = useQuery({ queryKey: ['totw', lid, lseason, ''], queryFn: () => api<Totw>(totwUrl(lid!, lseason!)), enabled: !!lid && !!lseason, staleTime: 300_000 });
@@ -210,7 +211,7 @@ export default function ProLeague() {
   const tabHref = (t: string) => proPath.league(slug, d.season, l.current_season) + (t === defaultTab ? '' : `${d.season && d.season !== l.current_season ? '&' : '?'}tab=${t}`);
   const glance = played ? { matches: Math.round(played / 2), goals, gpm: (goals / Math.max(1, played / 2)).toFixed(2), leader: top?.team.name ?? null, leaderPts: top?.points ?? null, scorer: d.scorers[0]?.player.name ?? null, scorerGoals: d.scorers[0]?.goals ?? null } : null;
   return (
-    <div className="stack">
+    <div className={`stack ${dimWhile(q.isPlaceholderData)}`} aria-busy={q.isPlaceholderData || undefined}>
       <Crumbs items={[{ label: l.name }]} />
       <ProHero image={<span className="grid h-14 w-14 place-items-center rounded-lg bg-white/95 p-1.5 sm:h-16 sm:w-16"><TeamLogo src={l.logo} name={l.name} size={52} chip={false} /></span>} title={l.name}
         chips={[where, intl ? `${genderWord(l.gender)} ${l.level === 'youth' ? 'youth national teams' : 'national teams'}` : `${genderWord(l.gender)} ${l.type === 'cup' ? 'cup' : 'league'}`, d.teams ? `${d.teams} ${intl ? 'teams' : 'clubs'}` : null, d.season ? `${intl ? 'Edition' : 'Season'} ${d.season}` : null]}

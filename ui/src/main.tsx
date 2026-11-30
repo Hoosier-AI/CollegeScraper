@@ -198,7 +198,8 @@ const router = createBrowserRouter([
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={qc}>
-      <RouterProvider router={router} />
+      {/* A lazy page's code load keeps the old page up (a React transition) instead of the route skeleton (2026-12). */}
+      <RouterProvider router={router} future={{ v7_startTransition: true }} />
     </QueryClientProvider>
   </React.StrictMode>,
 );

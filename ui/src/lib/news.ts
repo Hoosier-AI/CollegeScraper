@@ -1,7 +1,7 @@
 // News on the site (src/news on the server): stories linked to our teams, players, leagues and conferences. We show the
 // headline (linking out to the publisher), the picture the publisher's feed supplies (loaded from the publisher), the
 // outlet, the time and our own tags; never the publisher's text.
-import { useInfiniteQuery } from '@tanstack/react-query';
+import { useInfiniteQuery , keepPreviousData } from '@tanstack/react-query';
 import { api, qs } from './api';
 
 export type NewsKind = 'injury' | 'transfer' | 'loan' | 'contract' | 'commitment' | 'coaching' | 'callup' | 'award' | 'ranking' | 'milestone' | 'report' | 'preview' | 'suspension';
@@ -38,6 +38,8 @@ export function useNews(q: NewsQuery, enabled = true) {
     getNextPageParam: (last) => last.next_before,
     enabled,
     staleTime: 60_000,
+    // The men/women switch and a filter change keep the stories on screen while the next page loads.
+    placeholderData: keepPreviousData,
   });
 }
 

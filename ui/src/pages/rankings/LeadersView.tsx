@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api, qs, fmt } from '../../lib/api';
 import { useFilters, useHref, genderLabel, divisionLabel } from '../../lib/filters';
 import { useUrlNumber, useUrlPatch, useUrlState, useUrlText } from '../../lib/urlState';
@@ -60,8 +60,8 @@ export function LeadersView(props: { conference?: string; embedded?: boolean; di
   const q = useQuery({
     queryKey: ['leaders', f.season, f.gender, kind, stat, division, conference, minMin, search.value, pos, cls, page],
     queryFn: () => api<{ stats: string[]; stat: string; rows: any[]; total: number; limit: number; offset: number; min_sample?: string | null }>(`/api/leaders${qs({ season: f.season, gender: f.gender, kind, stat, division, conference, min_minutes: minMin, q: search.value, position: pos, class_year: cls, limit: PAGE, offset: page * PAGE })}`),
-    // Keep the table on screen while paging within the same list; a new list gets fresh rows.
-    placeholderData: (prev, prevQuery) => (prevQuery && prevQuery.queryKey.slice(0, 11).join('|') === [ 'leaders', f.season, f.gender, kind, stat, division, conference, minMin, search.value, pos, cls ].join('|') ? prev : undefined),
+    // Keep the table on screen (dimmed) while paging or changing a filter: a blank table then a new one read as a flicker.
+    placeholderData: keepPreviousData,
   });
   const def = statDef(isTeam ? 'team' : 'player', stat);
   const dec = (k: string) => statDef(isTeam ? 'team' : 'player', k).decimals ?? 0;
@@ -126,7 +126,7 @@ export function LeadersView(props: { conference?: string; embedded?: boolean; di
         )}
       </FilterBar>
       {q.error && <ErrorBox error={q.error} retry={() => q.refetch()} />}
-      {pager}
+      {q.data && pager}
       <div className={busy ? 'opacity-60 transition-opacity duration-150' : 'transition-opacity duration-150'} aria-busy={busy}>
         <DataTable rows={q.data?.rows ?? []} columns={shownCols} rowKey={(r) => (isTeam ? r.program_id : r.player_season_id)} caption={dir ? `Players, ${scope}` : `${def.label} leaders, ${scope}`} mode="server" loading={q.isPending} dense
           rowHref={(r) => (isTeam ? href(`/teams/${r.program_id}`) : `/players/${r.player_id}`)}

@@ -3,7 +3,7 @@
 // field: the real bracket (Bracket), and each team's chance to reach each round with the bracket played out with
 // Plaibook Elo. Plus every D1 conference tournament (champion or where it stands). Men's 48, women's 64.
 import { Link, useLocation } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api, fmt, qs } from '../lib/api';
 import { genderLabel, useFilters, useHref } from '../lib/filters';
 import { useUrlState } from '../lib/urlState';
@@ -36,7 +36,7 @@ export default function Tournament() {
   const href = useHref();
   const { pathname } = useLocation();
   const [rawTab] = useUrlState('tab', '', { allow: ['', 'bracket', 'odds', 'conferences'] });
-  const q = useQuery({ queryKey: ['tournament', f.season, f.gender], queryFn: () => api<Data>(`/api/tournament${qs({ season: f.season, gender: f.gender })}`) });
+  const q = useQuery({ queryKey: ['tournament', f.season, f.gender], queryFn: () => api<Data>(`/api/tournament${qs({ season: f.season, gender: f.gender })}`), placeholderData: keepPreviousData });
   const d = q.data;
   const hasBracket = !!d?.bracket && d.phase !== 'projected';
   const cal = d?.calendar;

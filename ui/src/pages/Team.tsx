@@ -16,6 +16,7 @@ import { NewsFeed } from '../components/news/News';
 import { GoalsByPeriod } from '../components/pro/People';
 import { Crumbs } from '../components/shell';
 import { genderLabel } from '../lib/filters';
+import { dimWhile } from '../lib/query';
 
 // The team tab order every area uses: Roster, Matches, Stats, News, then the college-only tabs.
 type Tab = 'roster' | 'matches' | 'stats' | 'news' | 'coaches' | 'honors' | 'pros';
@@ -36,9 +37,9 @@ export default function Team() {
   const [rawTab] = useUrlState('tab', 'roster', { allow: [...TABS, ...Object.keys(OLD_TAB)] });
   const tab = OLD_TAB[rawTab] ?? (rawTab as Tab);
   const [runId, setRunId] = useState<string | null>(null);
-  const team = useQuery({ queryKey: ['program', id, f.season], queryFn: () => api<any>(`/api/programs/${id}${qs({ season: f.season })}`), enabled: !!id });
-  const roster = useQuery({ queryKey: ['roster', id, f.season], queryFn: () => api<any[]>(`/api/programs/${id}/roster${qs({ season: f.season })}`), enabled: !!id });
-  const games = useQuery({ queryKey: ['pgames', id, f.season], queryFn: () => api<any[]>(`/api/programs/${id}/games${qs({ season: f.season })}`), enabled: !!id });
+  const team = useQuery({ queryKey: ['program', id, f.season], placeholderData: (prev, pq) => (pq?.queryKey[1] === id ? prev : undefined), queryFn: () => api<any>(`/api/programs/${id}${qs({ season: f.season })}`), enabled: !!id });
+  const roster = useQuery({ queryKey: ['roster', id, f.season], placeholderData: (prev, pq) => (pq?.queryKey[1] === id ? prev : undefined), queryFn: () => api<any[]>(`/api/programs/${id}/roster${qs({ season: f.season })}`), enabled: !!id });
+  const games = useQuery({ queryKey: ['pgames', id, f.season], placeholderData: (prev, pq) => (pq?.queryKey[1] === id ? prev : undefined), queryFn: () => api<any[]>(`/api/programs/${id}/games${qs({ season: f.season })}`), enabled: !!id });
   const sync = useMutation({ mutationFn: (force: boolean) => api<{ id: string }>(`/api/programs/${id}/sync`, { method: 'POST', body: JSON.stringify({ season: f.season, force }) }), onSuccess: (r) => setRunId(r.id) });
   // Plaibook Live Pro: players from this program who play professionally (College to Pro links).
   const prog = team.data?.program;
@@ -65,7 +66,7 @@ export default function Team() {
     ...(alumni.data?.players.length ? [{ id: 'pros' as Tab, label: 'Pro alumni', count: alumni.data.players.length }] : []),
   ];
   return (
-    <div className="stack">
+    <div className={`stack ${dimWhile(team.isPlaceholderData)}`} aria-busy={team.isPlaceholderData || undefined}>
       <Crumbs items={[{ label: `${p.name} (${genderLabel(p.gender)})` }]} />
       <TeamMasthead t={t} id={id} season={f.season} games={games.data} />
       {admin && (

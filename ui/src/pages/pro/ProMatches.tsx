@@ -52,7 +52,7 @@ export default function ProMatches() {
       </div>
       {q.error && <ErrorBox error={q.error} retry={() => q.refetch()} />}
       {q.isPending && <div className="space-y-2" aria-busy="true">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24" />)}</div>}
-      {q.data && !groups.length && (intl && !show
+      {q.data && !q.isPlaceholderData && !groups.length && (intl && !show
         ? <IntlQuietDay date={date} gender={gender} onOpen={setDate} />
         : <EmptyState title={`No ${intl ? 'international ' : ''}matches on ${longDay(date)}`} body={show ? 'Clear the filter to see every competition.' : 'Try another day.'} action={show ? <button className="btn-ghost btn-sm" onClick={() => setShow('')}>Show all</button> : undefined} />)}
       <div className={`space-y-3 ${q.isPlaceholderData ? 'opacity-60 transition-opacity duration-150' : ''}`}>

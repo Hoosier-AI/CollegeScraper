@@ -2,7 +2,7 @@
 // with the World Football Elo method. Our own number, not FIFA's ranking.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery , keepPreviousData } from '@tanstack/react-query';
 import { api, fmt, qs } from '../../lib/api';
 import { useUrlState } from '../../lib/urlState';
 import { CONFEDERATIONS, CONFEDERATION_LABEL, monthLabel, type IntlMover, type IntlRankings as Rankings } from '../../lib/intl';
@@ -17,7 +17,7 @@ type Row = Rankings['rows'][number];
 export default function IntlRankings() {
   const [gender] = useProGender();
   const [conf, setConf] = useUrlState('conf', '', { allow: [...CONFEDERATIONS] });
-  const q = useQuery({ queryKey: ['intl-rankings', gender], queryFn: () => api<Rankings>(`/api/intl/rankings${qs({ gender })}`), staleTime: 600_000 });
+  const q = useQuery({ queryKey: ['intl-rankings', gender], queryFn: () => api<Rankings>(`/api/intl/rankings${qs({ gender })}`), staleTime: 600_000, placeholderData: keepPreviousData });
   const rows = useMemo(() => (q.data?.rows ?? []).filter((r) => !conf || r.nation.confederation === conf), [q.data, conf]);
   const cols: Column<Row>[] = [
     { key: 'rank', label: '#', num: true, value: (r) => r.rank },

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { api, qs, fmt, useAdmin } from '../lib/api';
 import { useFilters, useHref, genderLabel, divisionLabel } from '../lib/filters';
 import { useUrlState, useUrlText, useSortParam } from '../lib/urlState';
@@ -23,7 +23,7 @@ export default function Teams() {
   const [members, setMembers] = useState(true);
   const [running, setRunning] = useState<Record<string, string>>({});
   const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<{ conferences: { id: string; name: string; division: string | null }[] }>('/api/meta') });
-  const list = useQuery({ queryKey: ['programs', f.season, f.gender, division, conference, members], queryFn: () => api<ProgramRow[]>(`/api/programs${qs({ season: f.season, gender: f.gender, division, conference, members: members ? '' : 'all' })}`) });
+  const list = useQuery({ queryKey: ['programs', f.season, f.gender, division, conference, members], queryFn: () => api<ProgramRow[]>(`/api/programs${qs({ season: f.season, gender: f.gender, division, conference, members: members ? '' : 'all' })}`), placeholderData: keepPreviousData });
   const sync = useMutation({
     mutationFn: (id: string) => api<{ id: string }>(`/api/programs/${id}/sync`, { method: 'POST', body: JSON.stringify({ season: f.season }) }),
     onSuccess: (r, id) => setRunning((m) => ({ ...m, [id]: r.id })),

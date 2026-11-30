@@ -1,7 +1,7 @@
 // The home page's data: today's college matches (and the next few days, for a quiet day), the pro front page
 // (/api/pro/home: today's matches, the US scene, Americans abroad) and the international one (/api/intl/home). Each
 // refreshes every 30 seconds while something is live, every two minutes otherwise.
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api, qs } from '../../lib/api';
 import { todayEastern } from '../../lib/dates';
 import type { MatchLike } from '../../components/match/MatchRow';
@@ -25,6 +25,7 @@ export function useCollegeDays(gender: 'm' | 'w') {
   return useQuery({
     queryKey: ['home-college', date, gender],
     queryFn: () => api<CollegeDay>(`/api/matches${qs({ date, days: 5, gender })}`),
+    placeholderData: keepPreviousData,
     refetchInterval: (q) => every(q.state.data?.live ?? 0),
   });
 }

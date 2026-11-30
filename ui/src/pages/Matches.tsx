@@ -11,6 +11,7 @@ import { isIso, longDay, shiftIso, todayEastern } from '../lib/dates';
 import { DateStrip } from '../components/match/DateStrip';
 import { MatchRow, type MatchLike } from '../components/match/MatchRow';
 import { Chip, EmptyState, ErrorBox, Field, PageHeader, SegmentedControl, Select, Skeleton } from '../components/primitives';
+import { isEmpty } from '../lib/query';
 
 const DIV_OPTIONS = [{ value: '', label: 'All' }, { value: 'd1', label: 'D1' }, { value: 'd2', label: 'D2' }, { value: 'd3', label: 'D3' }];
 const GROUPS: { key: string; label: string; statuses: string[]; pending?: boolean; note?: string }[] = [
@@ -47,7 +48,7 @@ export default function Matches() {
     refetchInterval: (query) => ((query.state.data?.live ?? 0) > 0 ? 30_000 : false),
   });
   // A week's look-ahead so an empty day can say when the next matches are and the strip can show counts.
-  const week = useQuery({ queryKey: ['matches-week', date, f.gender, division, conference], queryFn: () => api<MatchesResponse>(`/api/matches${qs({ date: shiftIso(date, -3), days: 7, gender: f.gender, division, conference })}`), staleTime: 120_000 });
+  const week = useQuery({ queryKey: ['matches-week', date, f.gender, division, conference], queryFn: () => api<MatchesResponse>(`/api/matches${qs({ date: shiftIso(date, -3), days: 7, gender: f.gender, division, conference })}`), staleTime: 120_000, placeholderData: keepPreviousData });
   const counts = useMemo(() => { const c: Record<string, number> = {}; for (const g of week.data?.games ?? []) c[g.game_date] = (c[g.game_date] ?? 0) + 1; return c; }, [week.data]);
   const now = useNow();
   const onTv = (g: { broadcast?: { network: string | null } | null }) => !!g.broadcast?.network;
@@ -75,9 +76,9 @@ export default function Matches() {
       </div>
       {q.error && <ErrorBox error={q.error} retry={() => q.refetch()} />}
       {q.isPending && <div className="space-y-2" aria-busy="true">{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-14" />)}</div>}
-      {q.data && q.data.games.length > 0 && !games.length && tv && show !== 'live' && <EmptyState icon={<TvIcon size={24} />} title={`No games with a TV listing on ${longDay(date)}`} body="Schools list the network on their schedules a few days ahead; most smaller games are not televised or streamed." action={<span className="flex flex-wrap justify-center gap-2"><button className="btn-ghost btn-sm" onClick={() => setTv('')}>Show every match</button><Link className="btn-ghost btn-sm" to="/tv">This week on TV</Link></span>} />}
-      {q.data && !games.length && show === 'live' && <EmptyState title="Nothing live right now" body={`${q.data.games.length} matches on ${longDay(date)}.`} action={<button className="btn-ghost btn-sm" onClick={() => setShow('')}>Show every match</button>} />}
-      {q.data && !q.data.games.length && (
+      {q.data && !q.isPlaceholderData && q.data.games.length > 0 && !games.length && tv && show !== 'live' && <EmptyState icon={<TvIcon size={24} />} title={`No games with a TV listing on ${longDay(date)}`} body="Schools list the network on their schedules a few days ahead; most smaller games are not televised or streamed." action={<span className="flex flex-wrap justify-center gap-2"><button className="btn-ghost btn-sm" onClick={() => setTv('')}>Show every match</button><Link className="btn-ghost btn-sm" to="/tv">This week on TV</Link></span>} />}
+      {q.data && !q.isPlaceholderData && !games.length && show === 'live' && <EmptyState title="Nothing live right now" body={`${q.data.games.length} matches on ${longDay(date)}.`} action={<button className="btn-ghost btn-sm" onClick={() => setShow('')}>Show every match</button>} />}
+      {isEmpty(q, q.data?.games) && (
         <EmptyState title={`No matches on ${longDay(date)}`} body={nextWithGames ? `The next matchday is ${longDay(nextWithGames)}.` : 'Try another day or widen the filters.'}
           action={nextWithGames ? <button className="btn-ghost btn-sm" onClick={() => setDate(nextWithGames)}>Go to {longDay(nextWithGames)}</button> : undefined} />
       )}
