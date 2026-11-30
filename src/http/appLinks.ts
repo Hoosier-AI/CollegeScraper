@@ -31,3 +31,22 @@ export function registerAppLinks(app: FastifyInstance): void {
   app.get('/.well-known/apple-app-site-association', async (_req, reply) =>
     reply.header('Cache-Control', 'public, max-age=3600').type('application/json').send(body));
 }
+
+/** The App Store listing for Plaibook Live. */
+export const APP_STORE_URL = 'https://apps.apple.com/app/id6840205052';
+
+/**
+ * Where /app sends a visitor: iPhone/iPad/iPod to the App Store, everyone else (Android, desktop) to the site.
+ * iPad Safari in desktop mode says "Macintosh", so it lands on the site, where the Smart App Banner offers the app.
+ */
+export function appLinkTarget(userAgent: string | undefined): string {
+  return /iPhone|iPad|iPod/i.test(userAgent ?? '') ? APP_STORE_URL : '/';
+}
+
+/** /app: one short link for bios and posts (Instagram etc.) that works on every device. */
+export function registerAppRedirect(app: FastifyInstance): void {
+  app.get('/app', async (req, reply) =>
+    // The answer depends on the device, so no shared cache may keep one copy for everyone.
+    reply.header('Cache-Control', 'private, no-store').header('Vary', 'User-Agent')
+      .redirect(appLinkTarget(req.headers['user-agent']), 302));
+}

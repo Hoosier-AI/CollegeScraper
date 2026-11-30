@@ -2,7 +2,7 @@
 import { registerLegalApi } from './legal/routes.js';
 import { hasDisguisedPath } from './http/routePath.js';
 import { registerCors } from './http/cors.js';
-import { registerAppLinks } from './http/appLinks.js';
+import { registerAppLinks, registerAppRedirect } from './http/appLinks.js';
 import { registerPhotoApi } from './legal/photos.js';
 import { registerPushApi } from './push/routes.js';
 import { adsTxt, ADS_OFF, buildCsp } from './money/config.js';
@@ -114,6 +114,8 @@ app.addHook('onSend', async (_req, reply, payload) => {
 
 // Which pages open in the iOS app (universal links, src/http/appLinks.ts).
 registerAppLinks(app);
+// /app: App Store on iPhone/iPad, the site everywhere else (the Instagram bio link).
+registerAppRedirect(app);
 
 // ads.txt: names the site's one ad seller (Google AdSense) once a publisher id is set; 404 until then.
 app.get('/ads.txt', async (_req, reply) => {
