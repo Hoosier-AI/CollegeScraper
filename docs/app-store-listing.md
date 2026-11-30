@@ -30,33 +30,50 @@ Character counts are against Apple's limits.
 
 The name under the icon is "Plaibook Live" (from the app, not this field).
 
-**Promotional text (170)**
+**Promotional text (170)** (not searchable; change it any time, no review needed):
 
-Follow your teams and get the score the moment it changes: kick-off, goals and full time for college, pro and international soccer, with brackets and tables.
+Follow your teams and get an alert at kick-off, for every goal and at full time. Every NCAA program, MLS, the NWSL, the USL and every national team, free.
 
-**Description (4000)**
+**Description (4000)** (written in the plaibook.live voice: fan to fan, numbers first, neutral, "soccer" never
+"football", no source names, "live scores during games" never "real-time"; the first three lines show before "more"):
 
-Plaibook Live is soccer scores and stats from college to the World Cup, built around the teams you follow.
+Every NCAA soccer program. Every MLS, NWSL and USL club. Every national team, back to 1872. One free app, built around the teams you follow.
 
-Follow any team, player or competition. No account, no sign-up. The app opens on your teams: what is next, what just happened, and where they stand.
+Pick your teams and Plaibook Live opens on them: the next match, the last result and where they sit in the table. No account. No sign-up.
 
-Score alerts
-- Kick-off, goals and the final score for everything you follow
-- Tap an alert to open the match
-- Quiet hours, and each alert type can be switched off
+SCORE ALERTS FOR YOUR TEAMS
+- Kick-off, every goal and the final score, plus half-time for pro matches
+- Tap an alert to go straight to the match
+- Turn each alert on or off, and set quiet hours for the night
 
-Every level of the American game
-- Every NCAA program in Divisions I, II and III: schedules, box scores, rosters, standings and rankings
-- The NCAA tournament and conference tournaments as brackets
-- MLS, the NWSL and the USL, then the leagues abroad, with tables, squads and player stats
-- National teams and international tournaments, with rankings
+COLLEGE, EVERY PROGRAM
+- Division I, II and III, men's and women's
+- Live scores during games, lineups and box scores
+- Rosters, schedules and season stats for every team
+- Conference tables, stat leaders and the United Soccer Coaches polls
+- The NCAA tournament and the conference tournaments as brackets
 
-Made for a phone
-- One list of today's matches, with college, pro and international together or apart
-- The last scores you loaded stay readable with no signal
-- Share a stat card of any player, team or match
+THE PRO GAME, US FIRST
+- MLS, the NWSL, the USL leagues and the lower US leagues, then the top leagues abroad
+- Tables, squads, player stats, leaders and transfers
+- xG and shot maps for MLS, the NWSL and the USL, and salaries for MLS
+- Americans abroad, and College to Pro: pros listed by the college they played for
+- Plaibook Elo ratings for pro clubs
 
-Stats are provided as-is. Team names, logos and competition names are trademarks of their owners. Plaibook Live is independent and is not affiliated with or endorsed by the NCAA, any conference, school, league or federation.
+NATIONAL TEAMS
+- The USMNT, the USWNT and every national team, men's and women's
+- The World Cup, qualifiers and friendlies, with caps and head to head
+- Plaibook Elo rankings from every international result since 1872
+
+MADE FOR MATCH DAY
+- Today's matches in one list, with college, pro and international together or apart
+- Search any team or player by name
+- Share a stat card for a player, a team or a match
+- Scores you've already opened stay on screen when you lose signal
+
+Free. Updated through the season, and every few minutes while games are live.
+
+Plaibook Live is independent and isn't affiliated with or endorsed by the NCAA, United Soccer Coaches, any conference, school, league or federation. Plaibook Elo is our own rating, not an official ranking. Team names, logos and competition names are trademarks of their owners.
 
 ## 2. App Privacy answers
 
