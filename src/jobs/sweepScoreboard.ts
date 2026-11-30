@@ -192,6 +192,19 @@ export async function sweepScoreboard(ctx: JobContext): Promise<void> {
           ctx.inc('scores_corrected');
           log.info({ game: existing.id, date: g.date, ours: `${existing.home_score}-${existing.away_score}`, ncaa: `${g.home.score}-${g.away.score}` }, 'final score corrected from NCAA.com');
         }
+        // A rescheduled game: NCAA.com moves the contest to the day it is played, and the row follows. Left on the old
+        // day, the school schedules' row for the new day became a second copy of the game (30 in 2026, each counted
+        // twice in both records; Chowan at Ferrum, 10-20 on our row and 10-24 on NCAA.com). If that copy is already
+        // stored, the date stays and reconcile-games merges the pair.
+        // Only a listing that is the game itself moves it (played, live, or still to come while ours is not final): a
+        // "postponed" entry left on the old day must not pull it back.
+        const isTheGame = played(g) || g.state === 'live' || (g.state === 'scheduled' && existing.status !== 'final');
+        if (isTheGame && String(existing.ncaa_contest_id) === g.contestId && existing.game_date !== g.date && existing.home_program_id && existing.away_program_id) {
+          const { data: onNewDay } = await db.from('college_games').select('id').eq('game_date', g.date).neq('id', existing.id)
+            .or(`and(home_program_id.eq.${existing.home_program_id},away_program_id.eq.${existing.away_program_id}),and(home_program_id.eq.${existing.away_program_id},away_program_id.eq.${existing.home_program_id})`).limit(1);
+          if (!onNewDay?.length) { patch.game_date = g.date; existing.game_date = g.date; ctx.inc('games_rescheduled'); }
+          else ctx.inc('reschedule_copies_left');
+        }
         if (!existing.home_program_id && homeId) patch.home_program_id = homeId;
         if (!existing.away_program_id && awayId) patch.away_program_id = awayId;
         // A game called off part-way and ruled a no contest (Akron at West Virginia, 2026-09-03, weather) keeps its
