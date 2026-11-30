@@ -108,7 +108,7 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
   // for this season and not a postseason/tournament game. Applied to every game of the season (standings need
   // the scheduled ones too); the official conference tables verify the result.
   const conferenceOf = new Map((await listProgramSeasons(db, season)).map((s) => [s.program_id, s.conference_id as string | null]));
-  const allGames = await selectAll<{ id: string; game_date: string; status: string; home_program_id: string | null; away_program_id: string | null; conference_game: boolean; postseason: boolean; tournament: string | null }>(db, 'college_games', 'id,game_date,status,home_program_id,away_program_id,conference_game,postseason,tournament', (q) => q.eq('season', season));
+  const allGames = await selectAll<{ id: string; game_date: string; status: string; home_program_id: string | null; away_program_id: string | null; home_score: number | null; away_score: number | null; conference_game: boolean; postseason: boolean; tournament: string | null }>(db, 'college_games', 'id,game_date,status,home_program_id,away_program_id,home_score,away_score,conference_game,postseason,tournament', (q) => q.eq('season', season));
   const storedFlag = new Map(allGames.map((g) => [g.id, g.conference_game]));
   for (const g of allGames) {
     if (!g.home_program_id || !g.away_program_id) continue;
@@ -122,8 +122,16 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
   // Conference mates sometimes meet before conference play (a non-conference game). Where the conference publishes an
   // official table, a team with more flagged conference games than its official conference games played has its
   // earliest excess same-conference games unflagged, provided they precede its last non-conference game (a table that
-  // merely lags behind the latest conference game never unflags a real one) and the opponent agrees.
+  // merely lags behind the latest conference game never unflags a real one) and the opponent agrees. And only when the
+  // record left is exactly the table's: counting games alone unflagged real conference games where the table was a
+  // round behind (with the flags written once, 2026-11-29, that took 21 teams from matching their table to not).
   const official = await selectAll<{ program_id: string; conf_w: number | null; conf_l: number | null; conf_t: number | null }>(db, 'college_standings', 'program_id,conf_w,conf_l,conf_t', (q) => q.eq('season', season).eq('source', 'conference'));
+  const offRec = new Map(official.filter((o) => o.conf_w != null).map((o) => [o.program_id, `${o.conf_w ?? 0}-${o.conf_l ?? 0}-${o.conf_t ?? 0}`]));
+  const recordOf = (pid: string, list: { home_program_id: string | null; home_score: number | null; away_score: number | null }[]) => {
+    let w = 0, l = 0, t = 0;
+    for (const g of list) { if (g.home_score == null || g.away_score == null) continue; const me = g.home_program_id === pid ? g.home_score : g.away_score, them = g.home_program_id === pid ? g.away_score : g.home_score; if (me > them) w++; else if (me < them) l++; else t++; }
+    return `${w}-${l}-${t}`;
+  };
   if (official.length) {
     const offGp = new Map(official.filter((o) => o.conf_w != null).map((o) => [o.program_id, (o.conf_w ?? 0) + (o.conf_l ?? 0) + (o.conf_t ?? 0)]));
     const finalsBoth = allGames.filter((g) => g.status === 'final' && g.home_program_id && g.away_program_id);
@@ -139,7 +147,9 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
       if (off == null || list.length <= off) continue;
       list.sort((a, b) => a.game_date.localeCompare(b.game_date));
       const last = lastNonConf.get(pid) ?? '';
-      excess.set(pid, new Set(list.slice(0, list.length - off).filter((g) => g.game_date < last).map((g) => g.id)));
+      const cut = list.slice(0, list.length - off).filter((g) => g.game_date < last);
+      if (cut.length !== list.length - off || recordOf(pid, list.filter((g) => !cut.includes(g))) !== offRec.get(pid)) continue;
+      excess.set(pid, new Set(cut.map((g) => g.id)));
     }
     for (const g of finalsBoth) {
       if (!g.conference_game) continue;
