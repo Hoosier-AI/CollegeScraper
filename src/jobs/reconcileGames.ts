@@ -3,6 +3,7 @@ import { registerJob, type JobContext } from './runner.js';
 import { selectAll, kvSet } from '../db/client.js';
 import { updateGame, listProgramSeasons, isOthersFixture, relinkGamePlayers } from '../db/repos.js';
 import { currentSeason, eastern } from './seasons.js';
+import { isExhibitionName } from '../normalize/aliasIndex.js';
 import { classifySeason } from './classifyPostseason.js';
 
 interface G { id: string; status: string; home_program_id: string | null; away_program_id: string | null; home_score: number | null; away_score: number | null; ncaa_contest_id?: number | null; source_of_truth: string | null; site_fetched_at: string | null; ncaa_fetched_at: string | null; conference_game: boolean; postseason: boolean; tournament: string | null }
@@ -108,12 +109,15 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
   // the scheduled ones too); the official conference tables verify the result.
   const conferenceOf = new Map((await listProgramSeasons(db, season)).map((s) => [s.program_id, s.conference_id as string | null]));
   const allGames = await selectAll<{ id: string; game_date: string; status: string; home_program_id: string | null; away_program_id: string | null; conference_game: boolean; postseason: boolean; tournament: string | null }>(db, 'college_games', 'id,game_date,status,home_program_id,away_program_id,conference_game,postseason,tournament', (q) => q.eq('season', season));
+  const storedFlag = new Map(allGames.map((g) => [g.id, g.conference_game]));
   for (const g of allGames) {
     if (!g.home_program_id || !g.away_program_id) continue;
     if (programIds && !programIds.includes(g.home_program_id) && !programIds.includes(g.away_program_id)) continue;
     const hc = conferenceOf.get(g.home_program_id), ac = conferenceOf.get(g.away_program_id);
     const want = !!hc && hc === ac && !g.postseason && !g.tournament;
-    if (want !== g.conference_game) { await updateGame(db, g.id, { conference_game: want }); ctx.inc(want ? 'conference_flag_set' : 'conference_flag_cleared'); }
+    // Decided in memory and written once at the end: writing here and then unflagging preseason meetings below
+    // flipped those games every run (Cal Poly v San Diego St., 2026-08-30, flagged on one run and not the next).
+    g.conference_game = want;
   }
   // Conference mates sometimes meet before conference play (a non-conference game). Where the conference publishes an
   // official table, a team with more flagged conference games than its official conference games played has its
@@ -143,9 +147,14 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
       const hOk = h ? h.has(g.id) : !offGp.has(g.home_program_id!);
       const aOk = a ? a.has(g.id) : !offGp.has(g.away_program_id!);
       if ((h?.has(g.id) || a?.has(g.id)) && hOk && aOk) {
-        await updateGame(db, g.id, { conference_game: false }); g.conference_game = false; ctx.inc('conference_flag_preseason_meeting');
+        g.conference_game = false; ctx.inc('conference_flag_preseason_meeting');
       }
     }
+  }
+  for (const g of allGames) {
+    if (g.conference_game === storedFlag.get(g.id)) continue;
+    await updateGame(db, g.id, { conference_game: g.conference_game });
+    ctx.inc(g.conference_game ? 'conference_flag_set' : 'conference_flag_cleared');
   }
   for (const g of games) {
     const e = byGame.get(g.id) ?? { site: [], ncaa: [] };
@@ -342,27 +351,35 @@ export async function mergeDuplicateGames(ctx: JobContext, season: number): Prom
       });
       if (keepers.length !== 1) continue;
       const keep = keepers[0]!;
-      const swapped = keep.home_program_id !== dup.home_program_id;
-      for (const table of ['college_game_team_stats', 'college_game_player_stats', 'college_game_events', 'college_game_raw'] as const) {
-        const have = new Set((await selectAll<{ source: string }>(db, table, 'source', (q) => q.eq('game_id', keep.id))).map((r) => r.source));
-        const rows = await selectAll<Record<string, unknown>>(db, table, '*', (q) => q.eq('game_id', dup.id));
-        const move = rows.filter((r) => !have.has(r.source as string)).map((r) => {
-          const x: Record<string, unknown> = { ...r, game_id: keep.id };
-          if (table === 'college_game_team_stats') x.is_home = r.program_id === keep.home_program_id;
-          if (table === 'college_game_events') { delete x.id; if (swapped && r.home_score != null) { x.home_score = r.away_score; x.away_score = r.home_score; } }
-          return x;
-        });
-        if (!move.length) continue;
-        const ins = await db.from(table).insert(move);
-        if (ins.error) throw new Error(`${table} move: ${ins.error.message}`);
-      }
-      await updateGame(db, keep.id, { site_game_refs: { ...(dup.site_game_refs ?? {}), ...(keep.site_game_refs ?? {}) } });
-      const del = await db.from('college_games').delete().eq('id', dup.id);
-      if (del.error) throw new Error(`delete duplicate ${dup.id}: ${del.error.message}`);
+      await mergeGameInto(db, keep, dup);
       list.splice(list.indexOf(dup), 1);
       ctx.inc('duplicate_games_merged');
     }
   }
+}
+
+/** Fold one stored copy of a game into the row kept for it: box-score sources only the copy has move across (sides
+ *  re-read against the kept row's home team), school links are combined, and the copy is deleted (its child rows
+ *  cascade). Used for rescheduled games stored twice, here and in sweep-scoreboard. */
+export async function mergeGameInto(db: JobContext['db'], keep: { id: string; home_program_id: string | null; site_game_refs?: Record<string, string> | null },
+  dup: { id: string; home_program_id: string | null; site_game_refs?: Record<string, string> | null }): Promise<void> {
+  const swapped = keep.home_program_id !== dup.home_program_id;
+  for (const table of ['college_game_team_stats', 'college_game_player_stats', 'college_game_events', 'college_game_raw'] as const) {
+    const have = new Set((await selectAll<{ source: string }>(db, table, 'source', (q) => q.eq('game_id', keep.id))).map((r) => r.source));
+    const rows = await selectAll<Record<string, unknown>>(db, table, '*', (q) => q.eq('game_id', dup.id));
+    const move = rows.filter((r) => !have.has(r.source as string)).map((r) => {
+      const x: Record<string, unknown> = { ...r, game_id: keep.id };
+      if (table === 'college_game_team_stats') x.is_home = r.program_id === keep.home_program_id;
+      if (table === 'college_game_events') { delete x.id; if (swapped && r.home_score != null) { x.home_score = r.away_score; x.away_score = r.home_score; } }
+      return x;
+    });
+    if (!move.length) continue;
+    const ins = await db.from(table).insert(move);
+    if (ins.error) throw new Error(`${table} move: ${ins.error.message}`);
+  }
+  await updateGame(db, keep.id, { site_game_refs: { ...(dup.site_game_refs ?? {}), ...(keep.site_game_refs ?? {}) } });
+  const del = await db.from('college_games').delete().eq('id', dup.id);
+  if (del.error) throw new Error(`delete duplicate ${dup.id}: ${del.error.message}`);
 }
 
 export async function repairFixtures(ctx: JobContext, season: number): Promise<void> {
@@ -373,6 +390,13 @@ export async function repairFixtures(ctx: JobContext, season: number): Promise<v
   const junk = rows.filter((g) => !g.ncaa_contest_id && ((g.home_program_id && g.home_program_id === g.away_program_id) || isOthersFixture(g.home_name ?? '') || isOthersFixture(g.away_name ?? '')));
   for (let i = 0; i < junk.length; i += 100) await db.from('college_games').delete().in('id', junk.slice(i, i + 100).map((g) => g.id));
   ctx.inc('junk_fixtures_deleted', junk.length);
+  // A scrimmage or exhibition stored before the site sync learned to skip them, its name still saying so ("Schreiner
+  // University (Scrimmage)" 0-1 Concordia (TX), 2026-08-30, a loss on Schreiner's record). Never one NCAA.com linked.
+  const named = await selectAll<{ id: string; home_name: string | null; away_name: string | null }>(db, 'college_games', 'id,home_name,away_name',
+    (q) => q.eq('season', season).is('ncaa_contest_id', null).or('home_name.ilike.*scrimmage*,away_name.ilike.*scrimmage*,home_name.ilike.*exh*,away_name.ilike.*exh*'));
+  const exh = named.filter((g) => isExhibitionName(g.home_name ?? '') || isExhibitionName(g.away_name ?? ''));
+  for (let i = 0; i < exh.length; i += 100) await db.from('college_games').delete().in('id', exh.slice(i, i + 100).map((g) => g.id));
+  ctx.inc('named_exhibitions_deleted', exh.length);
   const scored = rows.filter((g) => g.status === 'scheduled' && g.game_date < today && g.home_score != null && g.away_score != null);
   for (const g of scored) await updateGame(db, g.id, { status: 'final' });
   ctx.inc('scored_fixtures_finalized', scored.length);

@@ -90,17 +90,21 @@ export function planPostseason(input: {
       const inH = field.has(lg.home_program_id), inA = field.has(lg.away_program_id);
       if (inH !== inA) { t.champion = inH ? lg.home_program_id : lg.away_program_id; last.shootoutWinner = t.champion; t.finalShootout = null; }
     }
-    // D2/D3 only: the conference's own table is the check on a late regular-season game taken for a tournament game. A
+    // The conference's own table is the check on a late regular-season game taken for a tournament game. A
     // game is left as a regular game when marking it would leave either side with fewer conference games than the
-    // table counts (2026: 6 of 438 records otherwise went from matching the table to one game short). D1 is left as it
-    // was (its tournaments pass the bracket checks; one Pac-12 table there is short a game either way).
+    // table counts (2026: 6 of 438 D2/D3 records otherwise went from matching the table to one game short).
     const regular = new Map<string, number>();
     for (const g of games) if (played(g)) for (const s of [g.home, g.away]) regular.set(s, (regular.get(s) ?? 0) + 1);
     const tIds = new Set(t.games.map((tg) => tg.id));
     for (const g of games) if (tIds.has(g.id) && played(g)) for (const s of [g.home, g.away]) regular.set(s, (regular.get(s) ?? 0) - 1);
-    const short = (s: string) => !d1.has(s) && officialGp.has(s) && (regular.get(s) ?? 0) < officialGp.get(s)!;
+    // D1 too since 2026-11-29 (the new Pac-12's last regular round, 10-31, was taken for a first round: five teams one
+    // game short), but in D1 only on the tournament's first day: a misread last round is always the first "round", and
+    // a table inflated by a forfeit must not pull a later round back into the season.
+    const firstDay = t.games.reduce((m, tg) => { const d = byId.get(tg.id)?.game_date ?? ''; return !m || (d && d < m) ? d : m; }, '');
+    const short = (s: string) => officialGp.has(s) && (regular.get(s) ?? 0) < officialGp.get(s)!;
+    const guarded = (g: PsGame) => (!d1.has(g.home) && !d1.has(g.away)) || g.date === firstDay;
     const keep = new Set<string>();
-    for (const g of games) if (tIds.has(g.id) && (short(g.home) || short(g.away))) {
+    for (const g of games) if (tIds.has(g.id) && guarded(g) && (short(g.home) || short(g.away))) {
       keep.add(g.id);
       for (const s of [g.home, g.away]) regular.set(s, (regular.get(s) ?? 0) + 1);
     }

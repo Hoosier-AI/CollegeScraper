@@ -7,6 +7,7 @@ import { kvGet, kvSet } from '../db/client.js';
 import { log } from '../log.js';
 import { listPrograms, listGames, upsertGameByNcaa, updateGame, reorientGame, upsertSchools, upsertProgram, upsertProgramSeasons } from '../db/repos.js';
 import { findGame } from '../identity/gameMatch.js';
+import { mergeGameInto } from './reconcileGames.js';
 import { isCleanOpponentName, opponentSeo, realProgramFor } from '../normalize/aliasIndex.js';
 import { currentSeason, eachDate, eastern } from './seasons.js';
 import type { Division, Gender } from '../model.js';
@@ -77,19 +78,23 @@ export async function sweepScoreboard(ctx: JobContext): Promise<void> {
       tournament_round: ncaaRoundLabel(c.round), round_number: c.round, bracket_slot: c.slot, home_seed: g.home.seed ?? null, away_seed: g.away.seed ?? null };
   };
 
+  // Every contest id any page listed this run; a full-season sweep uses it to find contests NCAA.com has since removed.
+  const seenContests = new Set<string>();
+  let sweepFailed = false;
   for (const gender of genders) for (const division of divisions) for (const date of dates) {
     if (await ctx.cancelled()) return;
     let dayGames;
     // Scoreboard days change until their games end: the last three days are always refetched, older days may be cached.
     const recentDay = Date.now() - Date.parse(`${date}T00:00:00Z`) < 3 * 86400_000;
     try { dayGames = await scoreboardDay(date > tomorrow ? aheadFetcher : recentDay ? freshFetcher : fetcher, store, gender, division, date); }
-    catch (err) { ctx.inc('days_failed'); log.warn({ gender, division, date, err: err instanceof Error ? err.message : String(err) }, 'scoreboard day failed'); continue; }
+    catch (err) { ctx.inc('days_failed'); sweepFailed = true; log.warn({ gender, division, date, err: err instanceof Error ? err.message : String(err) }, 'scoreboard day failed'); continue; }
     if (!dayGames.length) { ctx.inc('days_missing'); continue; }
     // NCAA.com leaves some finished games marked 'pre' while still counting them in its records: a past date with
     // both scores is final (Presbyterian 1 @ Wofford 0, 2026-09-06).
     // Judged against the Eastern date: from 20:00 ET every Eastern-today game is already "yesterday" in UTC.
     const played = (x: typeof dayGames[number]) => x.state === 'final' || (x.home.score != null && x.away.score != null && x.date < eastern().date);
     const champ = await champOf(gender, division, dayGames);
+    for (const g of dayGames) seenContests.add(g.contestId);
     for (const g of dayGames) {
       const tourney = ncaaTournament(g, champ);
       if (tourney) ctx.inc('ncaa_tournament_games');
@@ -194,15 +199,24 @@ export async function sweepScoreboard(ctx: JobContext): Promise<void> {
         }
         // A rescheduled game: NCAA.com moves the contest to the day it is played, and the row follows. Left on the old
         // day, the school schedules' row for the new day became a second copy of the game (30 in 2026, each counted
-        // twice in both records; Chowan at Ferrum, 10-20 on our row and 10-24 on NCAA.com). If that copy is already
-        // stored, the date stays and reconcile-games merges the pair.
+        // twice in both records; Chowan at Ferrum, 10-20 on our row and 10-24 on NCAA.com). A copy already stored on the
+        // new day that NCAA.com never linked, with no result or the same one, is folded into this row first (John Jay v
+        // Brooklyn, moved 9-26 to 10-24); any other copy is left and counted.
         // Only a listing that is the game itself moves it (played, live, or still to come while ours is not final): a
         // "postponed" entry left on the old day must not pull it back.
         const isTheGame = played(g) || g.state === 'live' || (g.state === 'scheduled' && existing.status !== 'final');
         if (isTheGame && String(existing.ncaa_contest_id) === g.contestId && existing.game_date !== g.date && existing.home_program_id && existing.away_program_id) {
-          const { data: onNewDay } = await db.from('college_games').select('id').eq('game_date', g.date).neq('id', existing.id)
-            .or(`and(home_program_id.eq.${existing.home_program_id},away_program_id.eq.${existing.away_program_id}),and(home_program_id.eq.${existing.away_program_id},away_program_id.eq.${existing.home_program_id})`).limit(1);
-          if (!onNewDay?.length) { patch.game_date = g.date; existing.game_date = g.date; ctx.inc('games_rescheduled'); }
+          const { data: onNewDay } = await db.from('college_games').select('id,home_program_id,away_program_id,home_score,away_score,ncaa_contest_id,site_game_refs').eq('game_date', g.date).neq('id', existing.id)
+            .or(`and(home_program_id.eq.${existing.home_program_id},away_program_id.eq.${existing.away_program_id}),and(home_program_id.eq.${existing.away_program_id},away_program_id.eq.${existing.home_program_id})`);
+          const copies = (onNewDay ?? []) as { id: string; home_program_id: string; away_program_id: string; home_score: number | null; away_score: number | null; ncaa_contest_id: number | null; site_game_refs: Record<string, string> | null }[];
+          const scoreFor = (x: { home_program_id: string | null; home_score: number | null; away_score: number | null }) => (x.home_program_id === existing!.home_program_id ? `${x.home_score}-${x.away_score}` : `${x.away_score}-${x.home_score}`);
+          const foldable = copies.length === 1 && !copies[0]!.ncaa_contest_id
+            && (copies[0]!.home_score == null || existing.home_score == null || scoreFor(copies[0]!) === scoreFor(existing));
+          if (foldable) {
+            await mergeGameInto(db, existing as any, copies[0]!); ctx.inc('reschedule_copies_merged');
+            const at = games.findIndex((x) => x.id === copies[0]!.id); if (at >= 0) games.splice(at, 1);
+          }
+          if (!copies.length || foldable) { patch.game_date = g.date; existing.game_date = g.date; ctx.inc('games_rescheduled'); }
           else ctx.inc('reschedule_copies_left');
         }
         if (!existing.home_program_id && homeId) patch.home_program_id = homeId;
@@ -240,6 +254,33 @@ export async function sweepScoreboard(ctx: JobContext): Promise<void> {
     await ctx.heartbeat();
   }
   await kvSet(db, `ncaa_duplicate_contests:${season}`, Object.fromEntries(dupContests));
+  if (ctx.params.days !== 'recent' && !ctx.params.gender && !ctx.params.division && !sweepFailed) await cancelDroppedContests(ctx, season, seenContests);
+}
+
+/**
+ * A contest NCAA.com has taken off its scoreboard altogether, on a row that never got a result: a game called off
+ * after it was listed, left showing as "scheduled" or "postponed" on a day long past. Only after a full sweep of every
+ * day, gender and division with no failed page, and only when nothing else says the game is on (no school schedule
+ * link, no box score). A final is never touched: of 2026's finals missing from the scoreboard, most were played (box
+ * scores from both schools) and some no-box ones still count in their conference's table (Staten Island 1-0 St.
+ * Thomas Aquinas). More than 100 at once is taken as a scoreboard fault and nothing is changed.
+ */
+export async function cancelDroppedContests(ctx: JobContext, season: number, seen: Set<string>): Promise<void> {
+  const db = ctx.db;
+  if (seen.size < 1000) { ctx.inc('dropped_contests_skipped_small_sweep'); return; }
+  const today = eastern().date;
+  const linked = await listGames(db, season);
+  const gone = linked.filter((g) => g.ncaa_contest_id && !seen.has(String(g.ncaa_contest_id)) && (g.status === 'scheduled' || g.status === 'postponed') && g.home_score == null && g.game_date < today
+    && !Object.keys((g as { site_game_refs?: Record<string, string> | null }).site_game_refs ?? {}).length);
+  const candidates: string[] = [];
+  for (const g of gone) {
+    const { count } = await db.from('college_game_team_stats').select('game_id', { count: 'exact', head: true }).eq('game_id', g.id);
+    if (!count) candidates.push(g.id);
+  }
+  ctx.inc('dropped_contests_found', candidates.length);
+  if (candidates.length > 100) { log.warn({ n: candidates.length }, 'too many contests missing from NCAA.com: not cancelling'); ctx.inc('dropped_contests_skipped_too_many'); return; }
+  for (const id of candidates) await updateGame(db, id, { status: 'cancelled' });
+  ctx.inc('dropped_contests_cancelled', candidates.length);
 }
 
 registerJob('sweep-scoreboard', sweepScoreboard);
