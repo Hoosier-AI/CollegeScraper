@@ -1,5 +1,6 @@
 // Reads for Plaibook Live Pro: the site's /api/pro/* routes and the server-rendered /pro pages use the same functions,
 // so what a crawler reads and what a visitor sees cannot drift apart. Service-role reads of the pro_* tables.
+import { roundRank } from './bracket.js';
 import { WIKI_TARGETS } from '../jobs/sources/wikipedia.js';
 import { mergeAlumni } from './alumni.js';
 import { oldestFetch, withNewMatches, type FinalRef, type FixtureLine } from './catchUp.js';
@@ -129,9 +130,35 @@ export async function home(db: Db, date: string) {
   }
   return {
     date, matches: day, next_us: nextUs, abroad: abroad ? { lines: abroad.lines.slice(0, 8), at: abroad.at } : null,
+    knockouts: await knockoutsNow(db, date).catch(() => []),
     featured: ((featured.data ?? []) as any[]).map((l) => ({ ...leagueRef(l), current_season: l.current_season })),
     counts: { leagues: counts[0], teams: counts[1], players: counts[2], matches: counts[3] },
   };
+}
+
+/** Club competitions in their knockout stage around a date (the MLS Cup playoffs, the NWSL playoffs, the USL
+ *  playoffs, a cup's last rounds): each league with the round being played, whether it is on now (a knockout game
+ *  in the last three days or today) or coming (within two weeks), and the next kickoff. The home page promotes them
+ *  while they last (2026-12). Round names are the source's generic ones (Round of 16, Quarter-finals, Final). */
+export async function knockoutsNow(db: Db, date: string) {
+  const { from } = easternDayRange(date);
+  const since = new Date(Date.parse(from) - 3 * 86400_000).toISOString(), until = new Date(Date.parse(from) + 15 * 86400_000).toISOString();
+  const rows = await selectAll<any>(db, 'pro_fixtures', `id,kickoff,status,round,league:pro_leagues!inner(${LEAGUE_COLS},priority,current_season)`,
+    (q) => q.eq('league.enabled', true).eq('league.scope', 'club').gte('kickoff', since).lte('kickoff', until).not('round', 'ilike', 'Regular Season%').not('round', 'ilike', 'Group%').order('kickoff'));
+  const byLeague = new Map<number, { league: ReturnType<typeof leagueRef> & { priority: number }; round: string; state: 'live' | 'upcoming'; next_kickoff: string | null; games: number }>();
+  for (const r of rows) {
+    const rank = roundRank(r.round);
+    if (rank.stage !== 'knockout' && rank.stage !== 'qualifying' && rank.stage !== 'third') continue;
+    if (r.status === 'cancelled' || r.status === 'postponed') continue;
+    const l = r.league;
+    const on = r.kickoff < until && r.kickoff >= since && (r.status === 'live' || r.kickoff < new Date(Date.parse(from) + 86400_000).toISOString());
+    const cur = byLeague.get(l.id) ?? { league: { ...leagueRef(l), priority: l.priority }, round: r.round, state: 'upcoming' as const, next_kickoff: null, games: 0 };
+    cur.games += 1;
+    if (on) { cur.state = 'live'; cur.round = r.round; }
+    if (!on && !cur.next_kickoff && r.status !== 'final') { cur.next_kickoff = r.kickoff; if (cur.state !== 'live') cur.round = r.round; }
+    byLeague.set(l.id, cur);
+  }
+  return [...byLeague.values()].sort((a, b) => Number(b.state === 'live') - Number(a.state === 'live') || a.league.priority - b.league.priority);
 }
 
 // ---------- leagues ----------

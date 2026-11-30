@@ -21,6 +21,7 @@ import { MyTeamsList, MyTeamsStrip } from './home/MyTeams';
 import { useFollows } from '../lib/follows';
 import { Explore } from './home/Explore';
 import { useCollegeDays, useIntlHome, useProHome } from './home/data';
+import { TournamentBand } from './home/TournamentBand';
 
 const linkCls = 'text-sm text-pitch-300 hover:text-pitch-200';
 
@@ -53,6 +54,9 @@ export default function Home() {
         </div>
         <SegmentedControl size="sm" label="Men's or women's" value={gender} onChange={setGender} options={[{ value: 'm', label: 'Men' }, { value: 'w', label: 'Women' }]} />
       </header>
+
+      {/* Only while the tournaments are on: the conference tournaments, the NCAA bracket, the pro playoffs. */}
+      <TournamentBand pro={pro.data} gender={gender} />
 
       <MyTeamsStrip />
 

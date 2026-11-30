@@ -26,6 +26,7 @@ export function proHomeOnSide(d: any, side: Side | null): any {
     matches: matchesOnSide(d.matches, side),
     next_us: d.next_us ? matchesOnSide(d.next_us, side) : d.next_us,
     featured: (d.featured || []).filter((l: any) => onSide(l.gender, side)),
+    knockouts: (d.knockouts || []).filter((k: any) => onSide(k.league?.gender, side)),
     abroad: d.abroad ? { ...d.abroad, lines: (d.abroad.lines || []).filter((l: any) => onSide(leagueOf(l.match), side)) } : d.abroad,
   };
 }

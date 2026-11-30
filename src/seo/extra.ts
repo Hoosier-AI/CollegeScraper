@@ -16,6 +16,7 @@ import { proPaths } from './pro/pages.js';
 import { collegeTeamOfWeek } from '../college/teamOfWeek.js';
 import { collegeReferee, collegeRefereeList, proReferee, proRefereeList } from '../referees.js';
 import { conferenceTournaments, ncaaBracketFor } from '../college/tournaments.js';
+import { collegeCalendars, type CollegeCalendar } from '../college/calendar.js';
 import type { BracketTeam } from '../college/bracket.js';
 
 const G = { m: "Men's", w: "Women's" } as const;
@@ -84,8 +85,8 @@ export function makeExtraSeo(db: Db) {
     collegeReferee: (slug: string) => collegeReferee(db, slug),
     /** The last finished week's Team of the Week, Division I men's and women's. */
     async tournament(season: number) {
-      const [nm, nw, cm, cw] = await Promise.all([ncaaBracketFor(db, season, 'm'), ncaaBracketFor(db, season, 'w'), conferenceTournaments(db, season, 'm'), conferenceTournaments(db, season, 'w')]);
-      return { season, ncaa: { m: nm, w: nw }, conferences: { m: cm.tournaments, w: cw.tournaments } };
+      const [nm, nw, cm, cw, calendar] = await Promise.all([ncaaBracketFor(db, season, 'm'), ncaaBracketFor(db, season, 'w'), conferenceTournaments(db, season, 'm'), conferenceTournaments(db, season, 'w'), collegeCalendars(db, season)]);
+      return { season, ncaa: { m: nm, w: nw }, conferences: { m: cm.tournaments, w: cw.tournaments }, calendar };
     },
     async collegeTotw(season: number) {
       const [m, w] = await Promise.all((['m', 'w'] as const).map((gender) => collegeTeamOfWeek(db, { season, gender, division: 'd1', week: null, conference: null })));
@@ -242,8 +243,11 @@ const POSW: Record<string, string> = { G: 'Goalkeeper', D: 'Defender', M: 'Midfi
 export function tournamentHead(d: P<'tournament'>, ctx: HeadContext) {
   const champs = (['m', 'w'] as const).map((g) => d.ncaa[g]?.bracket.champion ? `${G[g].toLowerCase()} champion ${d.ncaa[g]!.bracket.champion!.name}` : null).filter(Boolean);
   const decided = d.conferences.m.filter((t) => t.champion).length + d.conferences.w.filter((t) => t.champion).length;
+  // Where the season stands (src/college/calendar.ts): before the tournaments the description says when they start.
+  const cal: CollegeCalendar | undefined = (d as any).calendar?.m;
+  const when = cal && (cal.phase === 'preseason' || cal.phase === 'regular') && cal.next ? ` The ${cal.next.label.toLowerCase()} start ${cal.next.on}.` : cal?.phase === 'conference_tournaments' ? ' The conference tournaments are on now.' : '';
   return page(ctx, '/tournament', `NCAA Soccer Tournament ${d.season}: Bracket, Conference Tournaments and Odds${SUFFIX}`,
-    `The ${d.season} NCAA Division I soccer tournaments, men's and women's: the bracket with every result, each conference tournament and its champion (${decided} decided), and every team's chances${champs.length ? `; ${champs.join(', ')}` : ''}.`,
+    `The ${d.season} NCAA Division I soccer tournaments, men's and women's: the bracket with every result, each conference tournament and its champion (${decided} decided), and every team's chances${champs.length ? `; ${champs.join(', ')}` : ''}.${when}`,
     [...college, { name: 'NCAA tournament', path: '/tournament' }]);
 }
 export function tournamentBody(d: P<'tournament'>) {

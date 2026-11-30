@@ -2,7 +2,8 @@
 import { publicHonor } from '../college/bioText.js';
 import type { Db } from '../db/client.js';
 import { selectAll, selectIn, kvGet } from '../db/client.js';
-import { eastern } from '../jobs/seasons.js';
+import { eastern, seasonForDate } from '../jobs/seasons.js';
+import { collegeCalendars } from '../college/calendar.js';
 import { teamCategories } from '../normalize/logos.js';
 import { cleanHeadshotUrl } from '../normalize/headshots.js';
 import { eloChances } from './elo.js';
@@ -19,9 +20,10 @@ export async function meta(db: Db) {
     selectAll<{ season: number; is_current: boolean }>(db, 'college_seasons', 'season,is_current', (q) => q.order('season', { ascending: false })),
     selectAll<{ id: string; ncaa_seo: string; name: string; division: string | null }>(db, 'college_conferences', 'id,ncaa_seo,name,division', (q) => q.order('name')),
   ]);
-  const now = new Date();
-  const currentSeason = now.getUTCMonth() + 1 >= 7 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
-  return { seasons: seasons.map((s) => s.season), currentSeason, genders: ['m', 'w'], divisions: ['d1', 'd2', 'd3'], conferences: confs };
+  const currentSeason = seasonForDate();
+  // Where the season stands (src/college/calendar.ts): the site's Home band, nav badge and tournament wording read it here.
+  const calendar = await collegeCalendars(db, currentSeason);
+  return { seasons: seasons.map((s) => s.season), currentSeason, genders: ['m', 'w'], divisions: ['d1', 'd2', 'd3'], conferences: confs, calendar };
 }
 
 export interface ProgramFilter { season: number; gender?: string; division?: string; conference?: string; q?: string; members?: boolean }

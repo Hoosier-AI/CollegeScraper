@@ -89,3 +89,13 @@ export async function conferenceTournaments(db: Db, season: number, gender: 'm' 
     return { season, gender, tournaments: out };
   }, FRESH);
 }
+
+/** Last season's NCAA tournament in one line: the champion and the final (null when we have no bracket for it). */
+export async function lastTournament(db: Db, season: number, gender: 'm' | 'w'): Promise<{ season: number; champion: BracketTeam | null; final: { home: BracketTeam | null; away: BracketTeam | null; shootout: boolean; date: string | null } | null; semifinalists: BracketTeam[] } | null> {
+  const v = await ncaaBracketFor(db, season, gender);
+  if (!v) return null;
+  const rounds = v.bracket.rounds;
+  const f = rounds.at(-1)?.games.find(Boolean) ?? null;
+  const semis = rounds.length >= 2 ? rounds[rounds.length - 2]!.games.filter(Boolean).flatMap((g) => [g!.home, g!.away]).filter((t): t is BracketTeam => !!t) : [];
+  return { season, champion: v.bracket.champion, final: f ? { home: f.home, away: f.away, shootout: f.shootout, date: f.date } : null, semifinalists: semis };
+}

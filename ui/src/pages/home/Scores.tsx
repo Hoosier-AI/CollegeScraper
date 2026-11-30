@@ -50,7 +50,9 @@ function College({ d, gender }: { d: CollegeDay | undefined; gender: 'm' | 'w' }
     for (const g of rows) {
       const title = g.tournament ?? 'College';
       const key = `${title}|${g.tournament_round ?? ''}`;
-      const grp = m.get(key) ?? { title, sub: g.tournament_round ?? null, to: g.tournament === 'NCAA Tournament' ? '/tournament' : '/matches', games: [] };
+      // A conference tournament's band opens that conference's bracket; the NCAA tournament's its page.
+      const to = g.tournament === 'NCAA Tournament' ? '/tournament' : g.tournament_conference_id ? `/conferences/${g.tournament_conference_id}?tab=tournament` : '/matches';
+      const grp = m.get(key) ?? { title, sub: g.tournament_round ?? null, to, games: [] };
       grp.games.push(g); m.set(key, grp);
     }
     return [...m.values()];
@@ -61,7 +63,7 @@ function College({ d, gender }: { d: CollegeDay | undefined; gender: 'm' | 'w' }
     <>
       {groups.map((g) => (
         <section key={`${g.title}${g.sub}`} aria-label={g.title}>
-          <Band title={g.title} sub={[g.sub, nextDay ? longDay(nextDay) : null].filter(Boolean).join(', ') || null} to={`${g.to}${q}`} right={liveTag(g.games.filter((x) => x.status === 'live').length)} />
+          <Band title={g.title} sub={[g.sub, nextDay ? longDay(nextDay) : null].filter(Boolean).join(', ') || null} to={g.to.includes('?') ? `${g.to}${q.replace('?', '&')}` : `${g.to}${q}`} right={liveTag(g.games.filter((x) => x.status === 'live').length)} />
           <div className="rows">{g.games.map((x) => <MatchRow key={x.id} g={x} dense />)}</div>
         </section>
       ))}

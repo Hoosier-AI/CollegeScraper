@@ -11,7 +11,7 @@ import { liveClock } from '../../lib/liveClock';
 export interface MatchLike {
   id: string; status: string; start_epoch: number | null; game_date: string; conference_game: boolean; tournament: string | null; neutral_site: boolean; forfeit: boolean; overtime: boolean; shootout: boolean; division: string | null;
   /** Tournament games: the round ("Semifinal") and who went through a level game on penalties. */
-  tournament_round?: string | null; shootout_winner?: string | null; postseason?: boolean;
+  tournament_round?: string | null; shootout_winner?: string | null; postseason?: boolean; tournament_conference_id?: string | null;
   home: { program_id: string | null; name: string | null; short_name?: string | null; seo?: string | null; logo: string | null; rank: number | null; score: number | null; seed?: number | null; conference?: { short: string | null; name: string } | null };
   away: { program_id: string | null; name: string | null; short_name?: string | null; seo?: string | null; logo: string | null; rank: number | null; score: number | null; seed?: number | null; conference?: { short: string | null; name: string } | null };
   live: { period: string | null; clock: string | null } | null;

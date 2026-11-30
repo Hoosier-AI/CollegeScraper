@@ -24,6 +24,16 @@ const names = (g: { home: { name: string | null } | null; away: { name: string |
 const winner = (g: { home: { name: string | null; winner: boolean } | null; away: { name: string | null; winner: boolean } | null } | null) => (g?.home?.winner ? g.home.name : g?.away?.winner ? g.away.name : null);
 
 describe('roundRank', () => {
+  it('reads the US playoffs as the source names them (MLS Cup, NWSL and USL, 2025 and 2026)', () => {
+    // MLS: a two-game wild-card round for the last places, then a best-of-three round of 16.
+    expect(roundRank('Round of 32')).toEqual({ stage: 'knockout', size: 32 });
+    expect(roundRank('Round of 16')).toEqual({ stage: 'knockout', size: 16 });
+    expect(roundRank('Quarter-finals')).toEqual({ stage: 'knockout', size: 8 });
+    expect(roundRank('Semi-finals')).toEqual({ stage: 'knockout', size: 4 });
+    expect(roundRank('Final')).toEqual({ stage: 'knockout', size: 2 });
+    expect(roundRank('Regular Season - 34').stage).toBe('league');
+    expect(roundRank('Group Stage').stage).toBe('group');
+  });
   it('reads the round names on the live data', () => {
     expect(roundRank('Final')).toEqual({ stage: 'knockout', size: 2 });
     expect(roundRank('Finals')).toEqual({ stage: 'knockout', size: 2 });

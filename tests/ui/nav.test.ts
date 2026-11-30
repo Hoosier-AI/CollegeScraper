@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { AREA_NAV, navItemFor } from '../../ui/src/lib/nav.js';
+import { AREA_NAV, areaNav, navItemFor } from '../../ui/src/lib/nav.js';
 
 describe('one menu for every area', () => {
   it('keeps the same slots in the same order', () => {
@@ -18,5 +18,14 @@ describe('one menu for every area', () => {
     expect(navItemFor('pro', '/pro/abroad')?.label).toBe('Americans abroad');
     expect(navItemFor('intl', '/intl/tournaments/world-cup')?.label).toBe('Tournaments');
     expect(navItemFor('college', '/playersx')).toBeNull();
+  });
+  it('promotes the NCAA tournament into the college bar only while the tournaments are on', () => {
+    const on = areaNav('college', { tournament: true });
+    expect(on.slots.map((s) => s.key)).toEqual(['matches', 'competitions', 'tournament', 'teams', 'players', 'leaders', 'rankings', 'news']);
+    expect(on.slots[2]).toMatchObject({ to: '/tournament', label: 'Tournament', badge: 'Live' });
+    expect(on.more.some((i) => i.key === 'tournament')).toBe(false);
+    expect(areaNav('college', { tournament: false })).toBe(AREA_NAV.college);
+    expect(areaNav('college', { tournament: null })).toBe(AREA_NAV.college);
+    expect(areaNav('pro', { tournament: true })).toBe(AREA_NAV.pro);
   });
 });

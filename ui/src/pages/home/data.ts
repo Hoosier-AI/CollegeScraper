@@ -10,8 +10,11 @@ import type { AbroadLine } from '../../components/pro/Abroad';
 import type { IntlHome } from '../../lib/intl';
 
 export interface CollegeDay { games: (MatchLike & { kickoff_tbd?: boolean })[]; live: number }
+/** A club competition in its knockout rounds now or within two weeks (the playoffs, a cup's last rounds). */
+export interface ProKnockout { league: ProLeagueRef & { priority: number }; round: string; state: 'live' | 'upcoming'; next_kickoff: string | null; games: number }
 export interface ProHome {
   date: string; matches: ProDay; next_us: ProDay | null; abroad: { lines: AbroadLine[]; at: string | null } | null;
+  knockouts?: ProKnockout[];
   featured: (ProLeagueRef & { current_season: number | null })[]; counts: { leagues: number; teams: number; players: number; matches: number };
 }
 

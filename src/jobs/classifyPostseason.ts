@@ -1,3 +1,4 @@
+import { typicalDates } from '../college/calendar.js';
 // classify-postseason: mark conference-tournament games (all divisions; D2/D3 since 2026-11-29) (src/college/postseason.ts) and settle level
 // knockout games on penalties. NCAA tournament games are marked by sweep-scoreboard from NCAA.com's own flags
 // (postseason_source 'ncaa') and are only given their shootout winners here. Runs first in reconcile-games, so its
@@ -8,7 +9,7 @@ import type { Db } from '../db/client.js';
 import { kvSet, selectAll } from '../db/client.js';
 import { updateGame } from '../db/repos.js';
 import { classifyConference, played, type ConferenceTournament, type PsGame } from '../college/postseason.js';
-import { currentSeason, eastern } from './seasons.js';
+import { currentSeason, eastern, shiftIso } from './seasons.js';
 
 export const POSTSEASON_KEY = (season: number) => `college:postseason:${season}`;
 
@@ -165,7 +166,7 @@ export async function classifySeason(db: Db, season: number, inc: (k: string, n?
   const members = seasons.filter((s) => s.ncaa_member !== false && s.conference_id && !indep.has(s.conference_id) && gender.has(s.program_id))
     .map((s) => ({ program_id: s.program_id, conference_id: s.conference_id!, gender: gender.get(s.program_id)!, division: s.division }));
   // Shootout goals for level finals that could be knockout games (late season: from the last week of October).
-  const level = games.filter((g) => g.status === 'final' && g.home_score != null && g.home_score === g.away_score && g.game_date >= `${season}-10-20`).map((g) => g.id);
+  const level = games.filter((g) => g.status === 'final' && g.home_score != null && g.home_score === g.away_score && g.game_date >= shiftIso(typicalDates(season).conference, -5)).map((g) => g.id);
   const pkRows: { game_id: string; program_id: string; source: string; shootout_goals: number | null }[] = [];
   for (let i = 0; i < level.length; i += 100) {
     const chunk = level.slice(i, i + 100);

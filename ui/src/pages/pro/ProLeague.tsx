@@ -175,8 +175,7 @@ export default function ProLeague() {
   const intl = useSection() === 'intl';
   const patch = useUrlPatch();
   const [seasonParam] = useUrlState('season', '');
-  const [rawTab] = useUrlState('tab', 'table', { allow: ['table', 'knockout', 'matches', 'players', 'week', 'teams', 'news', 'history', ...Object.keys(OLD_TAB)] });
-  const tab = OLD_TAB[rawTab] ?? (rawTab as Tab);
+  const [rawTab] = useUrlState('tab', '', { allow: ['', 'table', 'knockout', 'matches', 'players', 'week', 'teams', 'news', 'history', ...Object.keys(OLD_TAB)] });
   const [round, setRound] = useUrlState('round');
   const [tview, setTview] = useUrlState('view', 'all', { allow: ['all', 'home', 'away', 'form'] }) as [TableViewKey, (v: string) => void];
   const q = useQuery({ queryKey: ['pro-league', slug, seasonParam], queryFn: () => api<LeagueData>(`/api/pro/leagues/${slug}${qs({ season: seasonParam })}`), retry: (n, e) => !(e instanceof ApiError && e.status === 404) && n < 1 });
@@ -193,6 +192,11 @@ export default function ProLeague() {
   if (q.isPending) return <div className="stack" aria-busy="true"><Skeleton className="h-16" /><Skeleton className="h-96" /></div>;
   const d = q.data!;
   const l = d.league;
+  // While the playoffs (or a cup's last rounds) are on, the page opens on the Knockout tab: a knockout game in the
+  // last three days or the next ten. The rest of the season, on the table.
+  const knockoutNow = !!ko.data && [...d.results, ...d.fixtures].some((m) => !!m.round && KNOCKOUT_ROUND.test(m.round) && Math.abs(Date.parse(m.kickoff) - Date.now()) <= 10 * 86400_000);
+  const defaultTab: Tab = knockoutNow ? 'knockout' : 'table';
+  const tab: Tab = OLD_TAB[rawTab] ?? ((rawTab || defaultTab) as Tab);
   // A national-team competition is International's page, a club one Pro's.
   if ((l.scope === 'intl') !== intl) return <MoveSection to={proPath.league(slug, null, null, l.scope ?? 'club')} />;
   const tabs: { id: Tab; label: string; count?: number }[] = [
@@ -203,7 +207,7 @@ export default function ProLeague() {
   // The season at a glance: matches, goals a match, who leads the table and the scoring.
   const played = d.team_table.reduce((n, t) => n + t.played, 0), goals = d.team_table.reduce((n, t) => n + t.gf, 0);
   const top = d.standings[0]?.rows[0];
-  const tabHref = (t: string) => proPath.league(slug, d.season, l.current_season) + (t === 'table' ? '' : `${d.season && d.season !== l.current_season ? '&' : '?'}tab=${t}`);
+  const tabHref = (t: string) => proPath.league(slug, d.season, l.current_season) + (t === defaultTab ? '' : `${d.season && d.season !== l.current_season ? '&' : '?'}tab=${t}`);
   const glance = played ? { matches: Math.round(played / 2), goals, gpm: (goals / Math.max(1, played / 2)).toFixed(2), leader: top?.team.name ?? null, leaderPts: top?.points ?? null, scorer: d.scorers[0]?.player.name ?? null, scorerGoals: d.scorers[0]?.goals ?? null } : null;
   return (
     <div className="stack">

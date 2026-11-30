@@ -10,10 +10,12 @@ import { useUrlState } from '../lib/urlState';
 import { DataTable, type Column } from '../components/DataTable';
 import { Bracket, type BracketData, type BracketTeam } from '../components/Bracket';
 import { Badge, EmptyState, ErrorBox, PageHeader, PageWithRail, RailCard, Skeleton, TabsNav, TeamLogo } from '../components/primitives';
+import { PHASE_LABEL, type CollegeCalendar } from '../lib/season';
 
 interface Prog { id: string; name: string; short_name: string | null; seo: string | null; gender: 'm' | 'w'; logo: string | null }
 interface Team { program_id: string; program: Prog; conference: { id: string; name: string; short: string | null } | null; reg_title: number; auto_bid: number; bid: number; seed: number; avg_rank: number | null; rpi_rank: number | null; record: { w: number; l: number; t: number } | null; projected_seed?: number | null; how?: 'auto' | 'at-large'; rounds?: number[] | null }
-interface Data { season: number; phase?: 'projected' | 'bracket' | 'done'; bracket?: BracketData | null; run_at?: string; sims?: number; field_size?: number; seeds?: number; field: Team[]; last_in?: Team[]; first_out?: Team[]; teams: Team[] }
+interface LastSeason { season: number; champion: BracketTeam | null; final: { home: BracketTeam | null; away: BracketTeam | null; shootout: boolean; date: string | null } | null; semifinalists: BracketTeam[] }
+interface Data { season: number; phase?: 'projected' | 'bracket' | 'done'; bracket?: BracketData | null; run_at?: string; sims?: number; field_size?: number; seeds?: number; field: Team[]; last_in?: Team[]; first_out?: Team[]; teams: Team[]; calendar?: CollegeCalendar; last?: LastSeason | null }
 interface ConfSummary { conference: { id: string; name: string; short: string | null }; name: string; status: 'done' | 'live' | 'upcoming'; first: string; last: string; teams: number; champion: BracketTeam | null; final: { home: BracketTeam | null; away: BracketTeam | null; shootout: boolean; date: string | null } | null }
 
 export const chance = (v: number | null | undefined) => (v == null ? '–' : v >= 0.9995 ? '>99%' : v > 0 && v < 0.005 ? '<1%' : v === 0 ? '0%' : `${Math.round(v * 100)}%`);
@@ -37,7 +39,12 @@ export default function Tournament() {
   const q = useQuery({ queryKey: ['tournament', f.season, f.gender], queryFn: () => api<Data>(`/api/tournament${qs({ season: f.season, gender: f.gender })}`) });
   const d = q.data;
   const hasBracket = !!d?.bracket && d.phase !== 'projected';
-  const tab: Tab = (rawTab as Tab) || (hasBracket ? 'bracket' : 'odds');
+  const cal = d?.calendar;
+  // Out of season (no simulation yet, no bracket): last season's champion first, and when the next tournament is.
+  const offseason = !!d && !hasBracket && !d.field.length && !!cal && (cal.phase === 'preseason' || cal.phase === 'regular' || cal.phase === 'done');
+  // During the conference tournaments the page opens on them; once the bracket is out, on the bracket.
+  const defaultTab: Tab = hasBracket ? 'bracket' : offseason || cal?.phase === 'conference_tournaments' ? 'conferences' : 'odds';
+  const tab: Tab = (rawTab as Tab) || defaultTab;
   const tabs = [
     ...(hasBracket ? [{ id: 'bracket' as Tab, label: 'Bracket' }] : []),
     { id: 'odds' as Tab, label: hasBracket ? 'Odds by round' : 'Odds' },
@@ -45,19 +52,49 @@ export default function Tournament() {
   ];
   const sub = d?.phase === 'done' ? 'the tournament is over' : hasBracket
     ? `the field is set; the rest of the bracket played ${d?.sims ? fmt.num(d.sims) : 'thousands of'} times`
-    : `the rest of the season played ${d?.sims ? fmt.num(d.sims) : 'thousands of'} times`;
+    : offseason && cal
+      ? (cal.phase === 'done' ? 'the season is over' : `${PHASE_LABEL[cal.phase].toLowerCase()}${cal.next ? `; ${cal.next.label.toLowerCase()} from ${fmt.date(cal.next.on)}` : ''}`)
+      : cal?.phase === 'conference_tournaments' ? `the conference tournaments are on; the rest of the season played ${d?.sims ? fmt.num(d.sims) : 'thousands of'} times`
+      : `the rest of the season played ${d?.sims ? fmt.num(d.sims) : 'thousands of'} times`;
   return (
     <div className="stack">
-      <PageHeader title="NCAA tournament" meta={`Division I ${genderLabel(f.gender)}, ${f.season}: ${sub}${d?.run_at ? `, updated ${fmt.agoWords(d.run_at)}` : ''}.`} />
-      <TabsNav label="Tournament sections" tabs={tabs} value={tab} hrefFor={(x) => href(pathname, { tab: x === (hasBracket ? 'bracket' : 'odds') ? null : x })} />
+      <PageHeader title="NCAA tournament" meta={`Division I ${genderLabel(f.gender)}, ${f.season}: ${sub}${d?.run_at && !offseason ? `, updated ${fmt.agoWords(d.run_at)}` : ''}.`} />
+      {offseason && d?.last && <LastSeasonCard last={d.last} gender={f.gender} next={cal?.next ?? null} href={href} />}
+      <TabsNav label="Tournament sections" tabs={tabs} value={tab} hrefFor={(x) => href(pathname, { tab: x === defaultTab ? null : x })} />
       {q.error && <ErrorBox error={q.error} retry={() => q.refetch()} />}
       {q.isPending && <Skeleton className="h-96" />}
       {d && tab === 'bracket' && (hasBracket
-        ? <Bracket b={d.bracket!} title={`${f.season} NCAA Division I ${genderLabel(f.gender)} tournament`} parts={4} split={4} />
-        : <EmptyState title="The bracket is not out yet" body="It appears here when NCAA.com lists the field. Until then, see the odds." />)}
-      {d && tab === 'odds' && (hasBracket ? <RoundOdds d={d} href={href} /> : <Projected d={d} href={href} />)}
-      {tab === 'conferences' && <ConferenceTournaments />}
+        ? <Bracket b={d.bracket!} title={`${f.season} NCAA Division I ${genderLabel(f.gender)} tournament`} />
+        : <EmptyState title="The bracket is not out yet" body={cal?.next && cal.phase === 'selection' ? `It appears here when the field is announced; first round ${fmt.date(cal.next.on)}. Until then, see the odds.` : 'It appears here when NCAA.com lists the field. Until then, see the odds.'} />)}
+      {d && tab === 'odds' && (hasBracket ? <RoundOdds d={d} href={href} /> : offseason
+        ? <EmptyState title="No odds yet" body={cal?.next ? `The season simulations start with the first games; ${cal.next.label.toLowerCase()} from ${fmt.date(cal.next.on)}.` : 'The season simulations start with the first games.'} />
+        : <Projected d={d} href={href} />)}
+      {tab === 'conferences' && <ConferenceTournaments calendar={cal ?? null} />}
     </div>
+  );
+}
+
+/** Out of season: last season's champion, the final and the College Cup field, and when the next one is. */
+function LastSeasonCard({ last, gender, next, href }: { last: LastSeason; gender: 'm' | 'w'; next: CollegeCalendar['next']; href: ReturnType<typeof useHref> }) {
+  const team = (t: BracketTeam | null) => (t ? <Link to={href(`/teams/${t.id}`, { gender })} className="inline-flex items-center gap-1.5 font-medium text-chalk-100 hover:text-pitch-300"><TeamLogo src={t.logo} seo={t.seo} name={t.name} size={18} />{t.name}</Link> : <span>TBD</span>);
+  const f = last.final;
+  return (
+    <section className="frame flex flex-wrap items-center gap-x-6 gap-y-3 px-4 py-3" aria-label={`${last.season} champion`} data-testid="last-season">
+      <div className="flex items-center gap-3">
+        {last.champion ? <TeamLogo src={last.champion.logo} seo={last.champion.seo} name={last.champion.name} size={40} /> : <span className="h-10 w-10 rounded-full border border-dashed border-field-600" aria-hidden />}
+        <div>
+          <p className="text-2xs uppercase tracking-wide text-chalk-500">{last.season} champion</p>
+          <p className="text-base">{team(last.champion)}</p>
+        </div>
+      </div>
+      {f && (f.home || f.away) && (
+        <p className="text-sm text-chalk-300">Final: {team(f.home)} <span className="tnum font-semibold text-chalk-100">{f.home?.score ?? ''}-{f.away?.score ?? ''}</span> {team(f.away)}{f.shootout ? ', on penalties' : ''}{f.date ? <span className="text-chalk-500">, {fmt.date(f.date)}</span> : null}</p>
+      )}
+      <p className="ml-auto text-sm text-chalk-400">
+        {next ? <>Next: <span className="text-chalk-200">{next.label}</span> from {fmt.date(next.on)}</> : null}
+        <Link to={href('/tournament', { season: last.season })} className="ml-3 font-medium text-pitch-400 hover:text-pitch-300">{last.season} bracket</Link>
+      </p>
+    </section>
   );
 }
 
@@ -139,14 +176,14 @@ function RoundOdds({ d, href }: { d: Data; href: ReturnType<typeof useHref> }) {
   );
 }
 
-function ConferenceTournaments() {
+function ConferenceTournaments({ calendar }: { calendar: CollegeCalendar | null }) {
   const f = useFilters();
   const href = useHref();
   const q = useQuery({ queryKey: ['conference-tournaments', f.season, f.gender], queryFn: () => api<{ tournaments: ConfSummary[] }>(`/api/conference-tournaments${qs({ season: f.season, gender: f.gender })}`) });
   if (q.isPending) return <Skeleton className="h-64" />;
   if (q.error) return <ErrorBox error={q.error} retry={() => q.refetch()} />;
   const list = q.data?.tournaments ?? [];
-  if (!list.length) return <EmptyState title="No conference tournaments yet" body="They show here once they start, usually in late October." />;
+  if (!list.length) return <EmptyState title="No conference tournaments yet" body={calendar?.phase === 'regular' || calendar?.phase === 'preseason' ? `They show here once they start, from ${fmt.date(calendar.next?.on ?? `${f.season}-10-25`)}.` : 'They show here once they start, usually in late October.'} />;
   const done = list.filter((t) => t.status === 'done').length;
   return (
     <section className="min-w-0 stack-sm">

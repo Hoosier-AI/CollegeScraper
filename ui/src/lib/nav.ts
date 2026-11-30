@@ -8,7 +8,7 @@ import type { Section } from './section';
 import { isNative } from './platform';
 
 export type SlotKey = 'matches' | 'competitions' | 'teams' | 'players' | 'leaders' | 'rankings' | 'news';
-export interface NavItem { key: string; to: string; label: string; icon: LucideIcon; /** One line for the More sheet. */ hint?: string }
+export interface NavItem { key: string; to: string; label: string; icon: LucideIcon; /** One line for the More sheet. */ hint?: string; /** A small mark next to the label ("Live" while the tournaments are on). */ badge?: string }
 
 const SLOT_ICON: Record<SlotKey, LucideIcon> = { matches: CalendarDays, competitions: Trophy, teams: Shield, players: Users, leaders: BarChart3, rankings: Medal, news: Newspaper };
 const slot = (key: SlotKey, to: string, label: string): NavItem => ({ key, to, label, icon: SLOT_ICON[key] });
@@ -72,6 +72,18 @@ export const AREA_NAV: Record<Section, { slots: NavItem[]; more: NavItem[] }> = 
     ],
   },
 };
+
+/** The area's menu for today. College: while the tournaments are on (the conference tournaments, Selection Monday,
+ *  the NCAA tournament, the College Cup: the calendar's `promote`), the NCAA tournament page moves out of More into
+ *  the bar, right after Conferences, with a mark; the rest of the year it stays under More. */
+export function areaNav(area: Section, opts: { tournament?: boolean | null } = {}): { slots: NavItem[]; more: NavItem[] } {
+  const n = AREA_NAV[area];
+  if (area !== 'college' || !opts.tournament) return n;
+  const t = n.more.find((i) => i.key === 'tournament');
+  if (!t) return n;
+  const promoted: NavItem = { ...t, label: 'Tournament', badge: 'Live' };
+  return { slots: [...n.slots.slice(0, 2), promoted, ...n.slots.slice(2)], more: n.more.filter((i) => i.key !== 'tournament') };
+}
 
 /** The phone bar (2026-11 redesign): the same five on every page. Scores, My teams, Competitions and Stats, then More.
  *  Competitions and Stats open the current area's own page (conferences, leagues or tournaments; that area's leaders). */

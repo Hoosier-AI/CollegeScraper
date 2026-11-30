@@ -1,3 +1,4 @@
+import { typicalDates } from '../college/calendar.js';
 // stat-audit: how well our numbers agree with independent references, every day, kept in stat_audit_runs (the console
 // Quality tab shows the latest and the trend; the hub is told when a rate drops below its target).
 //   College players: each NCAA.com individual leaderboard (goals, assists, points, saves, shutouts, game-winning goals,
@@ -194,7 +195,8 @@ async function postseasonChecks(db: Db, season: number): Promise<AuditRow[]> {
   const rate = (agree: number, n: number) => (n ? Math.round((agree / n) * 1000) / 1000 : 0);
   const today = new Date().toISOString().slice(0, 10);
   const kv = await kvGet<{ tournaments: { conference: string; gender: string; complete: boolean; champion: string | null }[] }>(db, POSTSEASON_KEY(season));
-  if (today >= `${season}-11-20` || season < Number(today.slice(0, 4))) {
+  // Checked once the conference tournaments are over for the typical season (src/college/calendar.ts).
+  if (today > typicalDates(season).selection || season < Number(today.slice(0, 4))) {
     const [ps, programs, confs] = await Promise.all([
       selectAll<any>(db, 'college_program_seasons', 'program_id,conference_id', (q) => q.eq('season', season).eq('division', 'd1').eq('ncaa_member', true).not('conference_id', 'is', null).order('program_id')),
       selectAll<any>(db, 'college_programs', 'id,gender', (q) => q.order('id')),

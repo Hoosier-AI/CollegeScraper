@@ -5,10 +5,10 @@ import { Link, NavLink, isRouteErrorResponse, useLocation, useRouteError, useSea
 import { ChevronDown, Gauge, Home as HomeIcon, MoreHorizontal, Search, Shield, Star, X } from 'lucide-react';
 import { GENDER_PAGES, useGender, useGenderSync } from '../lib/proGender';
 import { isIntlPath, isProPath as isProSection, sectionOf, type Section } from '../lib/section';
-import { ABOUT_LINKS, AREA_LABEL, AREA_NAV, SHEET_SLOTS, navItemFor, phoneBar, under, type NavItem } from '../lib/nav';
+import { ABOUT_LINKS, AREA_LABEL, AREA_NAV, SHEET_SLOTS, areaNav, navItemFor, phoneBar, under, type NavItem } from '../lib/nav';
+import { useFilters } from '../lib/filters';
 import { useAdmin, clearToken } from '../lib/api';
 import { isNative } from '../lib/platform';
-import { useFilters } from '../lib/filters';
 import { useUrlPatch } from '../lib/urlState';
 import { Logo } from './Brand';
 import { UniversalSearch } from '../pages/home/UniversalSearch';
@@ -68,7 +68,8 @@ const barLink = (on: boolean) => `whitespace-nowrap rounded-md px-2.5 py-1.5 tex
  *  under the search box at some widths (2026-10-14). */
 function AreaNav({ area, admin }: { area: Section; admin: boolean }) {
   const { pathname } = useLocation();
-  const { slots, more } = AREA_NAV[area];
+  const { calendar, gender } = useFilters();
+  const { slots, more } = areaNav(area, { tournament: calendar?.[gender]?.promote });
   const extras = admin ? [...more, ADMIN_ITEM] : more;
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -93,7 +94,7 @@ function AreaNav({ area, admin }: { area: Section; admin: boolean }) {
     ro.observe(el);
     document.fonts?.ready.then(measure).catch(() => {});
     return () => ro.disconnect();
-  }, [area, extras.length]);
+  }, [area, extras.length, slots.length]);
   const shown = slots.slice(0, fit), rest = slots.slice(fit);
   const inMore = [...rest, ...extras].some((i) => under(pathname, i.to));
   return (
@@ -101,12 +102,12 @@ function AreaNav({ area, admin }: { area: Section; admin: boolean }) {
       {/* Clipped so the full-width ruler never widens the page. */}
       <div aria-hidden className="pointer-events-none invisible absolute inset-0 overflow-hidden">
         <div ref={ruler} className="flex w-max gap-0.5">
-          {slots.map((n) => <span key={n.key} className={barLink(false)}>{n.label}</span>)}
+          {slots.map((n) => <span key={n.key} className={barLink(false)}>{n.label}{n.badge && <NavBadge>{n.badge}</NavBadge>}</span>)}
           <span className={`${barLink(false)} inline-flex items-center gap-1`}>More<ChevronDown size={14} /></span>
         </div>
       </div>
       <nav aria-label="Main" className="flex items-center gap-0.5">
-        {shown.map((n) => <NavLink key={n.key} to={n.to} className={({ isActive }) => barLink(isActive)}>{n.label}</NavLink>)}
+        {shown.map((n) => <NavLink key={n.key} to={n.to} className={({ isActive }) => barLink(isActive)}>{n.label}{n.badge && <NavBadge>{n.badge}</NavBadge>}</NavLink>)}
         {(rest.length > 0 || extras.length > 0) && (
           <div ref={root} className="relative">
             <button type="button" className={`${barLink(inMore)} inline-flex items-center gap-1`} aria-expanded={open} aria-haspopup="true" aria-controls="more-menu" onClick={() => setOpen((v) => !v)}>
@@ -123,6 +124,11 @@ function AreaNav({ area, admin }: { area: Section; admin: boolean }) {
       </nav>
     </div>
   );
+}
+
+/** The mark next to a promoted item ("Live"): small, the live colour, no motion. */
+function NavBadge({ children }: { children: ReactNode }) {
+  return <span className="ml-1.5 inline-block rounded-sm bg-live/15 px-1 align-[1px] text-2xs font-semibold uppercase tracking-wide text-live">{children}</span>;
 }
 
 function MenuLink({ n, on }: { n: NavItem; on: boolean }) {

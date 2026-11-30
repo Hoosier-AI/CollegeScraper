@@ -23,7 +23,8 @@ import { DEVICE_ROUTES } from '../push/routes.js';
 import { collegeTeamOfWeek } from '../college/teamOfWeek.js';
 import { collegeFlow } from '../match/flowQueries.js';
 import { simOdds, tournamentOdds } from '../college/simOdds.js';
-import { conferenceTournament, conferenceTournaments } from '../college/tournaments.js';
+import { conferenceTournament, conferenceTournaments, lastTournament } from '../college/tournaments.js';
+import { collegeCalendarFor } from '../college/calendar.js';
 import { collegeTableView } from '../standings/viewQueries.js';
 import { icsCalendar } from '../calendar/ics.js';
 import { collegeRecords } from '../college/records.js';
@@ -286,8 +287,13 @@ export function registerUiApi(app: FastifyInstance, opts: UiApiOptions | ((h: st
   // Season simulations (migration 190): the NCAA tournament page, a conference's title race, a team's chances.
   app.get<{ Querystring: Record<string, string> }>('/api/tournament', async (req, reply) => {
     const s = season(req.query.season) ?? (await meta()).currentSeason;
-    const r = await tournamentOdds(getDb(), s, req.query.gender === 'w' ? 'w' : 'm');
-    return reply.header('Cache-Control', 'public, max-age=300').send(r ?? { season: s, field: [], teams: [] });
+    const g = req.query.gender === 'w' ? 'w' : 'm';
+    const db = getDb();
+    const [r, calendar] = await Promise.all([tournamentOdds(db, s, g), collegeCalendarFor(db, s, g)]);
+    // Out of season (no simulation, no bracket): last season's champion and final, so the page has something to show
+    // and can say when the next tournament is.
+    const last = r?.field?.length || r?.bracket ? null : await lastTournament(db, s - 1, g);
+    return reply.header('Cache-Control', 'public, max-age=300').send({ ...(r ?? { season: s, gender: g, phase: 'projected', field: [], teams: [] }), calendar, last });
   });
   // Real tournaments (migration 208): one conference's bracket, and every D1 conference tournament of a season.
   app.get<{ Querystring: Record<string, string> }>('/api/conference-tournament', async (req, reply) => {

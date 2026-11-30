@@ -1,3 +1,4 @@
+import { typicalDates } from '../college/calendar.js';
 // The NCAA tournament field from NCAA.com's bracket page, as soon as the bracket is announced. The scoreboard sweep
 // only sees a game once both teams are known, so before this the men's 16 seeded teams (first-round byes) were not
 // on the site until the second round was set, and the tournament page stayed on "projected" (2026-11-16). This writes
@@ -17,9 +18,10 @@ import type { Division, Gender } from '../model.js';
 export async function ncaaBracketJob(ctx: JobContext): Promise<void> {
   const db = ctx.db;
   const season = Number(ctx.params.season ?? currentSeason());
-  // Brackets exist from Selection Monday (mid-November) to the College Cup (mid-December).
+  // Brackets exist from Selection Monday (mid-November) to the College Cup (mid-December): src/college/calendar.ts.
   const today = new Date().toISOString().slice(0, 10);
-  if (!ctx.params.force && (today < `${season}-11-01` || today > `${season}-12-20`)) { ctx.inc('out_of_window'); return; }
+  const w = typicalDates(season);
+  if (!ctx.params.force && (today < w.bracketWatchFrom || today > w.end)) { ctx.inc('out_of_window'); return; }
   const fetcher = makeFetcher(db, { freshMs: ctx.params.force ? 0 : 3600_000 });
   const genders: Gender[] = ctx.params.gender ? [ctx.params.gender as Gender] : ['m', 'w'];
   const divisions: Division[] = ctx.params.division ? [ctx.params.division as Division] : ['d1'];

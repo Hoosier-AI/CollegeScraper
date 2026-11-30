@@ -27,13 +27,18 @@ export function ConferenceDetail({ id }: { id: string }) {
   const f = useFilters();
   const href = useHref();
   const { pathname } = useLocation();
-  const [rawTab] = useUrlState('tab', 'table', { allow: ['table', 'matches', 'tournament', 'players', 'teams', 'news', 'rankings', 'leaders', 'polls'] });
-  const tab = OLD_TAB[rawTab] ?? (rawTab as Tab);
+  const [rawTab] = useUrlState('tab', '', { allow: ['', 'table', 'matches', 'tournament', 'players', 'teams', 'news', 'rankings', 'leaders', 'polls'] });
   const [tview, setTview] = useUrlState('view', 'all', { allow: ['all', 'home', 'away', 'form'] }) as [TableViewKey, (v: string) => void];
   const q = useQuery({ queryKey: ['conference', id, f.season, f.gender], queryFn: () => api<any>(`/api/conferences/${id}${qs({ season: f.season, gender: f.gender })}`) });
   // The conference tournament (classify-postseason): a tab once it has started.
   const tq = useQuery({ queryKey: ['conference-tournament', id, f.season, f.gender], queryFn: () => api<{ tournament: ConfTournament | null }>(`/api/conference-tournament${qs({ conference: id, season: f.season, gender: f.gender })}`) });
   const tourney = tq.data?.tournament ?? null;
+  // While the conference tournaments are on (the calendar), the tab is there before this one's first game, and the
+  // page opens on the bracket while it is played.
+  const window = f.calendar?.[f.gender]?.phase === 'conference_tournaments' && f.season === f.currentSeason;
+  const tournamentTab = !!tourney || window;
+  const defaultTab: Tab = tourney?.status === 'live' ? 'tournament' : 'table';
+  const tab: Tab = OLD_TAB[rawTab] ?? ((rawTab || defaultTab) as Tab);
   if (q.isPending) return <div className="stack" aria-busy="true"><Skeleton className="h-24" /><Skeleton className="h-64" /></div>;
   if (q.error) return <ErrorBox error={q.error} retry={() => q.refetch()} />;
   if (!q.data?.conference) return <EmptyState title="No such conference" action={<Link className="btn-ghost btn-sm" to={href('/conferences')}>All conferences</Link>} />;
@@ -49,7 +54,7 @@ export function ConferenceDetail({ id }: { id: string }) {
     { key: 'gd', label: 'GD', num: true, value: (m) => m.stats?.gd ?? null, priority: 2 },
     { key: 'ppg', label: 'PPG', num: true, decimals: 2, value: (m) => m.stats?.ppg ?? null, priority: 2 },
   ];
-  const tabs = [{ id: 'table' as Tab, label: 'Table' }, { id: 'matches' as Tab, label: 'Matches', count: d.this_week.games.length }, ...(tourney ? [{ id: 'tournament' as Tab, label: 'Tournament' }] : []), { id: 'players' as Tab, label: 'Players' }, { id: 'teams' as Tab, label: 'Teams', count: d.members.length }, { id: 'news' as Tab, label: 'News' }, { id: 'rankings' as Tab, label: 'Rankings', count: d.ranked.length || undefined }];
+  const tabs = [{ id: 'table' as Tab, label: 'Table' }, { id: 'matches' as Tab, label: 'Matches', count: d.this_week.games.length }, ...(tournamentTab ? [{ id: 'tournament' as Tab, label: 'Tournament' }] : []), { id: 'players' as Tab, label: 'Players' }, { id: 'teams' as Tab, label: 'Teams', count: d.members.length }, { id: 'news' as Tab, label: 'News' }, { id: 'rankings' as Tab, label: 'Rankings', count: d.ranked.length || undefined }];
   const leaderList = (title: string, rows: any[], line: (r: any) => string) => (
     <div className="space-y-2">
       <h3 className="text-sm font-semibold text-chalk-100">{title}</h3>
@@ -71,7 +76,7 @@ export function ConferenceDetail({ id }: { id: string }) {
           {d.leaders.goals?.[0] && <HeroStat label="Top scorer" value={d.leaders.goals[0].goals} sub={d.leaders.goals[0].display_name} />}
         </dl>
       </header>
-      <TabsNav label="Conference sections" tabs={tabs} value={tab as Tab} hrefFor={(x) => href(pathname, { tab: x === 'table' ? null : x })} />
+      <TabsNav label="Conference sections" tabs={tabs} value={tab as Tab} hrefFor={(x) => href(pathname, { tab: x === defaultTab ? null : x })} />
       <PageWithRail label={`${c.name} at a glance`} rail={<>
         {tab !== 'tournament' && tourney && (
           <RailCard title={tourney.name} to={href(pathname, { tab: 'tournament' })} toLabel="Bracket">
@@ -123,7 +128,7 @@ export function ConferenceDetail({ id }: { id: string }) {
               <Bracket b={tourney.bracket} title={tourney.name} />
               <p className="text-xs text-chalk-500">Tournament games are found from the results: the knockout played after the regular season. They do not count in the conference table. Seeds are the regular-season places where those are not tied on points.</p>
             </>
-          : tq.isPending ? <Skeleton className="h-64" /> : <EmptyState title="No conference tournament found" body="It shows here once its first game is played." />)}
+          : tq.isPending ? <Skeleton className="h-64" /> : <EmptyState title={window ? 'Not started yet' : 'No conference tournament found'} body={window ? `The conference tournaments are on (${fmt.date(f.calendar!.m.window.starts_on)} to ${f.calendar![f.gender].window.ends_on ? fmt.date(f.calendar![f.gender].window.ends_on) : 'mid-November'}); this one's bracket appears here once its first game is played.` : 'It shows here once its first game is played.'} />)}
         {tab === 'teams' && <DataTable rows={d.members} columns={memberCols} rowKey={(m) => m.id} caption={`${c.name} members`} rowHref={(m) => href(`/teams/${m.id}`)} defaultSort={{ key: 'conf', dir: 'desc' }} dense />}
         {tab === 'players' && (
         <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
