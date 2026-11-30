@@ -32,9 +32,12 @@ describe('headshot quality', () => {
     expect(await judge(Buffer.alloc(0))).toEqual({ ok: false, reason: 'unreadable' });
     expect(GOOD_SIDE).toBe(400);
   });
-  it('crops a square from the top of a portrait and never enlarges', async () => {
+  it('crops a square from the upper part of a tall photo and never enlarges', async () => {
     const out = await squareJpeg(await image(400, 800, 'noise'), 512);
     expect(out.px).toBe(400);
+    // A full-length photo (very tall): the square is 60% of the height, so the face is bigger.
+    expect((await squareJpeg(await image(600, 1800, 'noise'), 2000)).px).toBe(600);
+    expect((await squareJpeg(await image(1000, 1800, 'noise'), 2000)).px).toBe(1000);
     const meta = await sharp(out.jpeg).metadata();
     expect([meta.width, meta.height]).toEqual([400, 400]);
     const big = await squareJpeg(await image(1600, 1000, 'noise'), 512);
