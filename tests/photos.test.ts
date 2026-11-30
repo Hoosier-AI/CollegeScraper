@@ -25,11 +25,11 @@ describe('player photo form', () => {
   it('accepts a complete form and tidies it', () => {
     expect(checkPhotoFields({ ...GOOD, name: '  Sam   Smith ' })).toEqual({ ok: true, row: { college_player_id: PLAYER, name: 'Sam Smith', email: 'sam@example.com', relation: 'player', photographer_credit: 'Jane Doe' } });
   });
-  it('needs all three consents, a player, who you are and a credit', () => {
+  it('needs all three consents, a player and who you are; who took it is optional (no credit line is shown)', () => {
     expect(checkPhotoFields({ ...GOOD, consent_age: '' })).toMatchObject({ ok: false, error: 'Tick all three boxes to send the photo.' });
     expect(checkPhotoFields({ ...GOOD, player_id: 'nope' })).toMatchObject({ ok: false });
     expect(checkPhotoFields({ ...GOOD, relation: 'fan' })).toMatchObject({ ok: false });
-    expect(checkPhotoFields({ ...GOOD, credit: '' })).toMatchObject({ ok: false });
+    expect(checkPhotoFields({ ...GOOD, credit: '' })).toMatchObject({ ok: true, row: { photographer_credit: '' } });
     expect(checkPhotoFields({ ...GOOD, email: 'x' })).toMatchObject({ ok: false });
   });
   it('quietly drops honeypot hits', () => {

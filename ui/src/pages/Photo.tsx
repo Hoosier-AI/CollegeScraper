@@ -1,5 +1,6 @@
 // /photo?player=<slug or id>: a college player (or their parent or guardian, or school staff) sends a photo for the
-// player's page and Plaibook's social posts. Three consents, a credit line, the photo; the server re-encodes it
+// player's page and Plaibook's social posts. Three consents, who took it (for our records; no credit line is shown,
+// policy 2026-11-16), the photo; the server re-encodes it
 // without location data and keeps it private until we approve it (src/legal/photos.ts). Nothing is stored in the
 // browser.
 import { useState } from 'react';
@@ -41,7 +42,7 @@ export default function Photo() {
         </div>
       </header>
       <div className="space-y-2 text-[15px] leading-relaxed text-chalk-300">
-        <p>Send a photo of this player for their Plaibook Live page and for Plaibook&apos;s posts about them (team of the week, stat leaders). We look at every photo before it is used, and credit it the way you ask.</p>
+        <p>Send a photo of this player for their Plaibook Live page and for Plaibook&apos;s posts about them (team of the week, stat leaders). We look at every photo before it is used. Photos on the site carry no credit line; we keep who took it on file.</p>
         <p>The player, a parent or guardian, or school or team staff can send one. We remove the location and camera details from the file. To have a photo taken down later, use the <Link to="/corrections" className="text-pitch-300 hover:text-pitch-200">corrections form</Link>.</p>
       </div>
       <PhotoForm playerId={p.id} name={p.display_name} />
@@ -89,7 +90,7 @@ function PhotoForm({ playerId, name }: { playerId: string; name: string }) {
   if (state === 'sent') return (
     <div role="status" className="frame flex items-start gap-3 bg-pitch-400/10 pad ring-1 ring-inset ring-pitch-400/30">
       <CheckCircle2 size={20} aria-hidden className="mt-0.5 shrink-0 text-pitch-300" />
-      <div><p className="font-semibold text-chalk-100">Photo sent</p><p className="mt-1 text-sm text-chalk-300">Thank you. We will look at it within a few days. If we use it, it appears on {name}&apos;s page, credited to {f.credit}.</p></div>
+      <div><p className="font-semibold text-chalk-100">Photo sent</p><p className="mt-1 text-sm text-chalk-300">Thank you. We will look at it within a few days. If we use it, it appears on {name}&apos;s page.</p></div>
     </div>
   );
   return (
@@ -109,13 +110,13 @@ function PhotoForm({ playerId, name }: { playerId: string; name: string }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <div><label htmlFor="photo-rel" className={label}>You are</label><select id="photo-rel" required className="input w-full" value={f.relation} onChange={set('relation')}><option value="">Choose…</option>{RELATIONS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}</select></div>
-        <div><label htmlFor="photo-credit" className={label}>Credit the photo to</label><input id="photo-credit" required placeholder="The photographer, or the school" className="input w-full" value={f.credit} onChange={set('credit')} /></div>
+        <div><label htmlFor="photo-credit" className={label}>Who took the photo (optional, for our records)</label><input id="photo-credit" placeholder="The photographer, or the school" className="input w-full" value={f.credit} onChange={set('credit')} /></div>
       </div>
       <fieldset className="space-y-2 text-sm text-chalk-200">
         <legend className={label}>Please confirm</legend>
         <label className="flex items-start gap-2"><input type="checkbox" required className="mt-1" checked={f.consent_owner} onChange={set('consent_owner')} /><span>I took this photo, or the person who took it said we can use it.</span></label>
         <label className="flex items-start gap-2"><input type="checkbox" required className="mt-1" checked={f.consent_age} onChange={set('consent_age')} /><span>The player is 18 or older, or I am their parent or guardian.</span></label>
-        <label className="flex items-start gap-2"><input type="checkbox" required className="mt-1" checked={f.consent_use} onChange={set('consent_use')} /><span>Plaibook may show this photo on Plaibook Live and in Plaibook&apos;s social posts, credited as above, until I ask for it to be removed.</span></label>
+        <label className="flex items-start gap-2"><input type="checkbox" required className="mt-1" checked={f.consent_use} onChange={set('consent_use')} /><span>Plaibook may show this photo on Plaibook Live and in Plaibook&apos;s social posts, without a credit line, until I ask for it to be removed.</span></label>
       </fieldset>
       {/* A person never fills this in; bots do. */}
       <div aria-hidden className="absolute -left-[9999px] h-0 w-0 overflow-hidden"><label htmlFor="photo-website">Website</label><input id="photo-website" tabIndex={-1} autoComplete="off" value={f.website} onChange={set('website')} /></div>

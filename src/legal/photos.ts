@@ -48,8 +48,8 @@ export function checkPhotoFields(f: PhotoFields): CheckedPhoto {
   if (!EMAIL.test(email)) return { ok: false, error: 'Enter an email address we can reply to.' };
   const relation = clip(f.relation, 30);
   if (!(RELATIONS as readonly string[]).includes(relation)) return { ok: false, error: 'Say who you are: the player, a parent or guardian, or school staff.' };
+  // Who took it, for our records only: no credit line is shown anywhere (policy 2026-11-16), so it is optional.
   const credit = clip(f.credit, 120);
-  if (credit.length < 2) return { ok: false, error: 'Say how to credit the photo (the photographer, or the school).' };
   if (!yes(f.consent_owner) || !yes(f.consent_age) || !yes(f.consent_use)) return { ok: false, error: 'Tick all three boxes to send the photo.' };
   return { ok: true, row: { college_player_id: player, name, email, relation, photographer_credit: credit } };
 }
