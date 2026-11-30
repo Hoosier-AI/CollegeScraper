@@ -6,9 +6,10 @@
 // without a photo) is cleared, so the site and Plaibook draw initials instead of a grey ghost.
 //
 // Who: the players in the current squads of the US scene's leagues (MLS, NWSL, USL, MLS Next Pro, Super League), the
-// least recently checked first, `limit` a run (nightly). Minors (under 18 by the provider's birth date) are never
+// least recently checked first, `limit` a run (nightly; 1,200 takes about four hours at a request a second per host,
+// so the US scene's 6,200 players are covered in a week and re-checked monthly). Minors (under 18 by the provider's birth date) are never
 // looked up: they keep what the provider gives and the site's own minor rule. `photo_blocked` rows are left alone.
-// params: { limit?: number (400), league?: number, player?: number, force?: boolean, recheck_days?: number (30) }
+// params: { limit?: number (1200), league?: number, player?: number, force?: boolean, recheck_days?: number (30) }
 import { registerJob, type JobContext } from '../runner.js';
 import { makeFetcher } from '../fetcher.js';
 import { selectAll, selectIn } from '../../db/client.js';
@@ -44,7 +45,7 @@ async function portraitFiles(f: ReturnType<typeof makeFetcher>, qids: string[]):
 export async function proPhotos(ctx: JobContext): Promise<void> {
   const db = ctx.db;
   const f = makeFetcher(db);
-  const limit = Math.max(1, Math.min(5000, Number(ctx.params.limit) || 400));
+  const limit = Math.max(1, Math.min(5000, Number(ctx.params.limit) || 1200));
   const recheckMs = (Number(ctx.params.recheck_days) || 30) * 86400_000;
   const now = new Date().toISOString();
 
