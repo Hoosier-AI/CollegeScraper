@@ -141,16 +141,20 @@ export async function home(db: Db, date: string) {
  *  in the last three days or today) or coming (within two weeks), and the next kickoff. The home page promotes them
  *  while they last (2026-12). Round names are the source's generic ones (Round of 16, Quarter-finals, Final). */
 export async function knockoutsNow(db: Db, date: string) {
+  // The US scene only (the MLS Cup playoffs, the NWSL and USL playoffs, the Open Cup): every cup in the world in its
+  // knockout rounds is too long a list for a band (2026-11-30: 90 competitions).
   const { from } = easternDayRange(date);
   const since = new Date(Date.parse(from) - 3 * 86400_000).toISOString(), until = new Date(Date.parse(from) + 15 * 86400_000).toISOString();
   const rows = await selectAll<any>(db, 'pro_fixtures', `id,kickoff,status,round,league:pro_leagues!inner(${LEAGUE_COLS},priority,current_season)`,
     (q) => q.eq('league.enabled', true).eq('league.scope', 'club').gte('kickoff', since).lte('kickoff', until).not('round', 'ilike', 'Regular Season%').not('round', 'ilike', 'Group%').order('kickoff'));
   const byLeague = new Map<number, { league: ReturnType<typeof leagueRef> & { priority: number }; round: string; state: 'live' | 'upcoming'; next_kickoff: string | null; games: number }>();
   for (const r of rows) {
-    const rank = roundRank(r.round);
-    if (rank.stage !== 'knockout' && rank.stage !== 'qualifying' && rank.stage !== 'third') continue;
-    if (r.status === 'cancelled' || r.status === 'postponed') continue;
     const l = r.league;
+    if (!isUsScene(Number(l.id), l.country)) continue;
+    const rank = roundRank(r.round);
+    const playoff = rank.stage === 'knockout' || rank.stage === 'third' || (rank.stage === 'qualifying' && /play ?offs?|play ?in|wild ?card/i.test(r.round));
+    if (!playoff) continue;
+    if (r.status === 'cancelled' || r.status === 'postponed') continue;
     const on = r.kickoff < until && r.kickoff >= since && (r.status === 'live' || r.kickoff < new Date(Date.parse(from) + 86400_000).toISOString());
     const cur = byLeague.get(l.id) ?? { league: { ...leagueRef(l), priority: l.priority }, round: r.round, state: 'upcoming' as const, next_kickoff: null, games: 0 };
     cur.games += 1;
@@ -158,7 +162,7 @@ export async function knockoutsNow(db: Db, date: string) {
     if (!on && !cur.next_kickoff && r.status !== 'final') { cur.next_kickoff = r.kickoff; if (cur.state !== 'live') cur.round = r.round; }
     byLeague.set(l.id, cur);
   }
-  return [...byLeague.values()].sort((a, b) => Number(b.state === 'live') - Number(a.state === 'live') || a.league.priority - b.league.priority);
+  return [...byLeague.values()].sort((a, b) => Number(b.state === 'live') - Number(a.state === 'live') || a.league.priority - b.league.priority).slice(0, 8);
 }
 
 // ---------- leagues ----------

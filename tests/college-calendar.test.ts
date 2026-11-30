@@ -47,6 +47,21 @@ describe('the college calendar', () => {
     expect(at('2026-12-13', { ncaa: bracket('Indiana') })).toMatchObject({ phase: 'college_cup', ncaa: { champion: 'Indiana', round: null }, next: null });
     expect(at('2026-12-14', { ncaa: bracket('Indiana') })).toMatchObject({ phase: 'done', promote: false });
   });
+  it('a bracket whose later rounds have no dates yet is still in the NCAA rounds, not the College Cup', () => {
+    // 2026-11-30 in production: third round played, quarterfinals scheduled, semifinals and final undated.
+    const ncaa: CalendarInput['ncaa'] = { first: '2026-11-19', last: '2026-12-05', champion: null, rounds: [
+      { label: 'First round', dates: ['2026-11-19', '2026-11-20'], played: 16, total: 16 },
+      { label: 'Second round', dates: ['2026-11-23'], played: 16, total: 16 },
+      { label: 'Third round', dates: ['2026-11-28', '2026-11-30'], played: 7, total: 8 },
+      { label: 'Quarterfinals', dates: ['2026-12-05'], played: 0, total: 4 },
+      { label: 'Semifinals', dates: [], played: 0, total: 0 },
+      { label: 'Final', dates: [], played: 0, total: 0 },
+    ] };
+    const c = at('2026-11-30', { ncaa });
+    expect(c).toMatchObject({ phase: 'ncaa', promote: true, window: { starts_on: '2026-11-19', ends_on: '2026-12-05' }, next: { phase: 'college_cup', on: '2026-12-06' }, ncaa: { round: 'Third round', games_today: 1 } });
+    expect(at('2026-12-06', { ncaa }).phase).toBe('college_cup');
+    expect(at('2026-12-21', { ncaa }).phase).toBe('done');
+  });
   it('typical dates are the jobs\' windows', () => {
     expect(typicalDates(2026)).toMatchObject({ bracketWatchFrom: '2026-11-01', end: '2026-12-20', selection: '2026-11-09' });
   });

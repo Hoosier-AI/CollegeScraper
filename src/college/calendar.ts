@@ -67,11 +67,16 @@ const LABEL: Record<CollegePhase, string> = {
   ncaa: 'NCAA tournament', college_cup: 'College Cup', done: 'Season over',
 };
 
-/** The College Cup = the last two rounds of the bracket (semifinals and final). */
+/** The College Cup = the last two rounds of the bracket (semifinals and final), by position: the later rounds have no
+ *  dates until NCAA.com schedules them, so a round with no date yet is still that round (2026-11-30: with the
+ *  semifinals undated, the quarterfinals read as the College Cup). */
 const cupStart = (ncaa: NonNullable<CalendarInput['ncaa']>): string | null => {
-  const rounds = ncaa.rounds.filter((r) => r.dates.length);
-  const semis = rounds.length >= 2 ? rounds[rounds.length - 2]! : rounds[rounds.length - 1];
-  return semis ? [...semis.dates].sort()[0]! : null;
+  const semis = ncaa.rounds.length >= 2 ? ncaa.rounds[ncaa.rounds.length - 2]! : null;
+  return semis?.dates.length ? [...semis.dates].sort()[0]! : null;
+};
+const finalDate = (ncaa: NonNullable<CalendarInput['ncaa']>): string | null => {
+  const f = ncaa.rounds.at(-1);
+  return f?.dates.length ? [...f.dates].sort().at(-1)! : null;
 };
 
 /** Pure: the calendar for one season and gender on one day. Tests: tests/college-calendar.test.ts. */
@@ -88,8 +93,11 @@ export function collegeCalendar(input: CalendarInput): CollegeCalendar {
   const confStart = confFirst ?? t.conference;
   const ncaaFirst = ncaa?.first ?? (confLast && confLast >= t.ncaa ? shiftIso(confLast, 3) : t.ncaa);
   const selection = ncaa ? shiftIso(ncaa.first, -3) : (confLast ? shiftIso(confLast, 1) : t.selection);
-  const cup = (ncaa && cupStart(ncaa)) ?? t.cup;
-  const end = ncaa?.last ?? t.end;
+  // The last date the bracket knows (its scheduled games); the College Cup and the end are never before it.
+  const lastKnown = ncaa?.last ?? null;
+  const after = (typical: string) => (lastKnown && typical <= lastKnown ? shiftIso(lastKnown, 1) : typical);
+  const cup = (ncaa && cupStart(ncaa)) ?? after(t.cup);
+  const end = (ncaa && finalDate(ncaa)) ?? after(t.end);
   const todaySeason = seasonForDate(new Date(`${today}T12:00:00Z`));
 
   let phase: CollegePhase;
@@ -100,8 +108,7 @@ export function collegeCalendar(input: CalendarInput): CollegeCalendar {
   else if (today < selection || (today <= (confLast ?? '') && !ncaa)) phase = 'conference_tournaments';
   else if (today < ncaaFirst) phase = 'selection';
   else if (today < cup) phase = 'ncaa';
-  else if (today <= end && !(ncaa?.champion)) phase = 'college_cup';
-  else if (today <= end) phase = ncaa?.champion && today > (ncaa.rounds.at(-1)?.dates.sort().at(-1) ?? end) ? 'done' : 'college_cup';
+  else if (today <= end) phase = 'college_cup';
   else phase = 'done';
 
   const windows: Record<CollegePhase, { starts_on: string; ends_on: string | null }> = {
