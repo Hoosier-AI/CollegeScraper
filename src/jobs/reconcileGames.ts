@@ -220,11 +220,17 @@ export async function repairOrientation(ctx: JobContext, season: number, o: { si
     const since = o.sinceDays ? new Date(Date.now() - o.sinceDays * 86400_000).toISOString() : null;
     raw.push(...await selectAll<Raw>(db, 'college_game_raw', RAW_COLS, (q) => (since ? q.eq('source', 'ncaa').gte('fetched_at', since) : q.eq('source', 'ncaa'))));
   }
-  const seoOf = new Map((await selectAll<{ id: string; school_seo: string }>(db, 'college_programs', 'id,school_seo', (q) => q.order('id'))).map((p) => [p.id, p.school_seo]));
+  const progs = await selectAll<{ id: string; school_seo: string; gender: string; name: string }>(db, 'college_programs', 'id,school_seo,gender,name', (q) => q.order('id'));
+  const seoOf = new Map(progs.map((p) => [p.id, p.school_seo]));
+  const progOf = new Map(progs.map((p) => [p.id, p]));
+  const bySeo = new Map<string, string[]>();
+  for (const p of progs) bySeo.set(`${p.school_seo}|${p.gender}`, [...(bySeo.get(`${p.school_seo}|${p.gender}`) ?? []), p.id]);
   for (const r of raw) {
     const g = byId.get(r.game_id); if (!g || !r.rh || !r.ra) continue;
     const hs = seoOf.get(g.home_program_id), as = seoOf.get(g.away_program_id);
-    if (!hs || !as || hs === as || r.rh !== as || r.ra !== hs) continue;
+    if (!hs || !as || hs === as) continue;
+    if ((r.rh === hs) !== (r.ra === as)) { await repairWrongSide(ctx, season, g, r, progOf, bySeo); continue; }
+    if (r.rh !== as || r.ra !== hs) continue;
     if (r.rhs == null || r.ras == null || Number(r.rhs) !== g.home_score || Number(r.ras) !== g.away_score) continue;
     const homeId = g.away_program_id, awayId = g.home_program_id;
     // The other school's schedule often made its own row for the game the right way round, which then never got a
@@ -248,6 +254,50 @@ export async function repairOrientation(ctx: JobContext, season: number, o: { si
     const rl = await relinkGamePlayers(db, g.id, season);
     ctx.inc('orientation_players_relinked', rl.relinked); ctx.inc('orientation_players_created', rl.created); ctx.inc('orientation_bogus_players_removed', rl.removed);
   }
+}
+
+/**
+ * One side linked to the wrong school: NCAA.com's box score names our team on one side and a different school on the
+ * other, with our score. Two ways it happened in 2026 (8 games): a conference-tournament pairing filled in crossed
+ * (Johns Hopkins 2-1 Muhlenberg stored against Haverford, and Haverford's 5-0 at Dickinson against Muhlenberg), and a
+ * small opponent matched by name to a bigger program (Penn St.-Mont Alto's 4-0 loss at Carlow on Penn State's record).
+ * The side moves to the program NCAA.com names, with its rows; the player lines are matched again.
+ */
+async function repairWrongSide(ctx: JobContext, season: number,
+  g: { id: string; game_date: string; home_program_id: string; away_program_id: string; home_score: number | null; away_score: number | null },
+  r: { rh: string | null; ra: string | null; rhs: string | null; ras: string | null },
+  progOf: Map<string, { id: string; school_seo: string; gender: string; name: string }>, bySeo: Map<string, string[]>): Promise<void> {
+  const db = ctx.db;
+  if (r.rhs == null || r.ras == null || Number(r.rhs) !== g.home_score || Number(r.ras) !== g.away_score) return;
+  const homeWrong = r.ra === progOf.get(g.away_program_id)!.school_seo;
+  const oldId = homeWrong ? g.home_program_id : g.away_program_id;
+  const keepId = homeWrong ? g.away_program_id : g.home_program_id;
+  const gender = progOf.get(keepId)!.gender;
+  const cands = bySeo.get(`${homeWrong ? r.rh : r.ra}|${gender}`) ?? [];
+  if (cands.length !== 1 || cands[0] === keepId) { ctx.inc('wrong_side_no_program'); return; }
+  const newId = cands[0]!;
+  const homeId = homeWrong ? newId : keepId, awayId = homeWrong ? keepId : newId;
+  // The right pairing already stored on that day: an empty schedule row gives way, anything with data is left alone.
+  const { data: twins } = await db.from('college_games').select('id,status,home_score,ncaa_contest_id').eq('game_date', g.game_date).neq('id', g.id)
+    .or(`and(home_program_id.eq.${homeId},away_program_id.eq.${awayId}),and(home_program_id.eq.${awayId},away_program_id.eq.${homeId})`);
+  for (const t of (twins ?? []) as { id: string; status: string; home_score: number | null; ncaa_contest_id: number | null }[]) {
+    const { count } = await db.from('college_game_team_stats').select('game_id', { count: 'exact', head: true }).eq('game_id', t.id);
+    if (t.status === 'final' || t.home_score != null || t.ncaa_contest_id != null || count) { ctx.inc('wrong_side_blocked'); return; }
+    const del = await db.from('college_games').delete().eq('id', t.id);
+    if (del.error) { ctx.inc('wrong_side_blocked'); return; }
+    ctx.inc('wrong_side_empty_twin_deleted');
+  }
+  const { count: clash } = await db.from('college_game_team_stats').select('game_id', { count: 'exact', head: true }).eq('game_id', g.id).eq('program_id', newId);
+  if (clash) { ctx.inc('wrong_side_blocked'); return; }
+  const name = progOf.get(newId)!.name;
+  await updateGame(db, g.id, homeWrong ? { home_program_id: newId, home_name: name } : { away_program_id: newId, away_name: name });
+  for (const table of ['college_game_team_stats', 'college_game_player_stats', 'college_game_events'] as const) {
+    const up = await db.from(table).update({ program_id: newId }).eq('game_id', g.id).eq('program_id', oldId);
+    if (up.error) throw new Error(`${table} repoint: ${up.error.message}`);
+  }
+  ctx.inc('wrong_side_fixed');
+  const rl = await relinkGamePlayers(db, g.id, season);
+  ctx.inc('wrong_side_players_relinked', rl.relinked); ctx.inc('wrong_side_players_created', rl.created); ctx.inc('wrong_side_bogus_players_removed', rl.removed);
 }
 
 /** Each source's team rows that fit the score only the other way round move across with their lines and events. */
