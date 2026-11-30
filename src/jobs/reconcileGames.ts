@@ -265,8 +265,8 @@ async function moveFittingRows(db: JobContext['db'], ctx: JobContext, gameId: st
 
 /**
  * A rescheduled game kept twice: the row from the old schedule date with its result, beside the row NCAA.com linked
- * on the date it was played (same two programs, the same score from each side, one to three days apart, neither a
- * tournament game). The unlinked row goes; box-score sources only it has move to the linked row first. 2026: 20
+ * on the date it was played (same two programs, the same score from each side, one to three days apart, or up to seven
+ * when one row is NCAA.com's alone and the other the school sites' alone, neither a tournament game). The unlinked row goes; box-score sources only it has move to the linked row first. 2026: 20
  * pairs, each counted twice in both teams' records (Chowan's 9-5-2 was 11-5-2).
  */
 export async function mergeDuplicateGames(ctx: JobContext, season: number): Promise<void> {
@@ -281,7 +281,15 @@ export async function mergeDuplicateGames(ctx: JobContext, season: number): Prom
   for (const list of byPair.values()) {
     if (list.length < 2) continue;
     for (const dup of list.filter((g) => !g.ncaa_contest_id && !g.postseason)) {
-      const keepers = list.filter((k) => k.id !== dup.id && k.ncaa_contest_id && !k.postseason && days(k.game_date, dup.game_date) >= 1 && days(k.game_date, dup.game_date) <= 3 && scoreFor(k, dup.home_program_id) === scoreFor(dup, dup.home_program_id));
+      const keepers = list.filter((k) => {
+        if (k.id === dup.id || !k.ncaa_contest_id || k.postseason || scoreFor(k, dup.home_program_id) !== scoreFor(dup, dup.home_program_id)) return false;
+        const d = days(k.game_date, dup.game_date);
+        if (d >= 1 && d <= 3) return true;
+        // Up to a week apart only when the two rows are one game seen from opposite sides: NCAA.com alone on one
+        // (no school site links it), the school sites alone on the other (Chowan @ Ferrum, NCAA.com 10-20 and the
+        // schools 10-24, 2-0 both). A real rematch is on both schools' schedules, so it carries site links.
+        return d >= 1 && d <= 7 && !Object.keys(k.site_game_refs ?? {}).length && Object.keys(dup.site_game_refs ?? {}).length > 0;
+      });
       if (keepers.length !== 1) continue;
       const keep = keepers[0]!;
       const swapped = keep.home_program_id !== dup.home_program_id;
