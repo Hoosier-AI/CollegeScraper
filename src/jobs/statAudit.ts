@@ -1,4 +1,6 @@
 import { typicalDates } from '../college/calendar.js';
+import { isUsScene } from '../sources/apiFootball/leagues.js';
+import { isMinor } from '../pro/minor.js';
 // stat-audit: how well our numbers agree with independent references, every day, kept in stat_audit_runs (the console
 // Quality tab shows the latest and the trend; the hub is told when a rate drops below its target).
 //   College players: each NCAA.com individual leaderboard (goals, assists, points, saves, shutouts, game-winning goals,
@@ -93,6 +95,44 @@ async function collegeChecks(db: Db, season: number): Promise<AuditRow[]> {
     const pairs = rows.filter((r) => r.label === label && !r.player_season_id && r.program_id && hasValue(r) && !busy.has(r.program_id))
       .map((r) => { const t = teams.get(r.program_id); return { ours: t ? def.value({ ...t, minutes: minutes.get(r.program_id) ?? null }) : null, theirs: Number(r.value), who: String(r.subject_name ?? r.program_id) }; });
     if (pairs.length) out.push({ area: 'college', check_key: `ncaa-team:${label}`, label: `Teams: ${label} vs NCAA.com`, target: def.target, ...summarize(pairs, agreeWithin(label)) });
+  }
+  return out;
+}
+
+/** Headshots and rosters (2026-12): every player we show should have a real photo, and every program a roster this season. */
+async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
+  const out: AuditRow[] = [];
+  // College: D1 programs on a site we crawl (Sidearm, WMT; site ok) with a roster read this season, and the share of
+  // this season's roster lines with a headshot.
+  const [ps, progs] = await Promise.all([
+    selectAll<any>(db, 'college_program_seasons', 'program_id,roster_synced_at,ncaa_member', (q) => q.eq('season', season).eq('division', 'd1').eq('ncaa_member', true).order('program_id')),
+    selectAll<any>(db, 'college_programs', 'id,name,gender,site_status,college_schools(site_platform)', (q) => q.order('id')),
+  ]);
+  const crawlable = new Map(progs.filter((p) => p.site_status === 'ok' && ['sidearm', 'wmt'].includes(String(p.college_schools?.site_platform ?? '').toLowerCase())).map((p) => [p.id, p]));
+  const rosterable = ps.filter((r) => crawlable.has(r.program_id));
+  const synced = rosterable.filter((r) => r.roster_synced_at && String(r.roster_synced_at) >= `${season}-07-01`);
+  if (rosterable.length) out.push({ area: 'college', check_key: 'roster:college:synced', label: 'Rosters: D1 programs on a crawlable site with a roster read this season', target: 0.9, compared: rosterable.length, agree: synced.length,
+    rate: Math.round((synced.length / rosterable.length) * 1000) / 1000, worst: rosterable.filter((r) => !synced.includes(r)).slice(0, 20).map((r) => ({ who: `${crawlable.get(r.program_id)?.name} (${crawlable.get(r.program_id)?.gender})`, ours: 0, theirs: 1 })) });
+  const lines = await selectAll<any>(db, 'college_player_seasons', 'program_id,headshot_url,college_players(photo_url)', (q) => q.eq('season', season).order('id'));
+  const d1 = new Set(ps.map((r) => r.program_id));
+  const shown = lines.filter((l) => d1.has(l.program_id));
+  const withPhoto = shown.filter((l) => l.headshot_url || l.college_players?.photo_url);
+  if (shown.length) out.push({ area: 'college', check_key: 'photo:college', label: 'Headshots: D1 players this season with a photo', target: 0.85, compared: shown.length, agree: withPhoto.length, rate: Math.round((withPhoto.length / shown.length) * 1000) / 1000, worst: [] });
+  // Pro: the US scene's current squads: a photo that is a face (the silhouette is cleared by pro-photos) and has
+  // been checked. Minors are left out (they show initials by rule).
+  const leagues = (await selectAll<any>(db, 'pro_leagues', 'id,country,current_season', (q) => q.eq('enabled', true).eq('scope', 'club').not('current_season', 'is', null))).filter((l) => isUsScene(l.id, l.country));
+  const teamIds = new Set<number>();
+  for (const l of leagues) for (const r of await selectAll<any>(db, 'pro_standings', 'team_id', (q) => q.eq('league_id', l.id).eq('season', l.current_season))) teamIds.add(r.team_id);
+  const squads = teamIds.size ? await selectIn<any>(db, 'pro_squads', 'player_id', 'team_id', [...teamIds]) : [];
+  const ids = [...new Set(squads.map((s) => s.player_id))];
+  const players = ids.length ? await selectIn<any>(db, 'pro_players', 'id,display_name,photo,photo_source,photo_px,photo_checked_at,birth_date', 'id', ids) : [];
+  const adults = players.filter((p) => !isMinor(p.birth_date));
+  const real = adults.filter((p) => p.photo && p.photo_checked_at);
+  const good = adults.filter((p) => p.photo && p.photo_checked_at && (p.photo_px ?? 0) >= 400);
+  if (adults.length) {
+    out.push({ area: 'pro', check_key: 'photo:pro', label: 'Headshots: US-league players with a real photo (checked, not the silhouette)', target: 0.9, compared: adults.length, agree: real.length, rate: Math.round((real.length / adults.length) * 1000) / 1000,
+      worst: adults.filter((p) => !(p.photo && p.photo_checked_at)).slice(0, 20).map((p) => ({ who: String(p.display_name), ours: 0, theirs: 1 })) });
+    out.push({ area: 'pro', check_key: 'photo:pro-good', label: 'Headshots: US-league players with a photo of 400 px or more', target: 0.6, compared: adults.length, agree: good.length, rate: Math.round((good.length / adults.length) * 1000) / 1000, worst: [] });
   }
   return out;
 }
@@ -229,7 +269,7 @@ async function postseasonChecks(db: Db, season: number): Promise<AuditRow[]> {
 
 export async function statAudit(ctx: JobContext): Promise<void> {
   const season = Number(ctx.params.season ?? currentSeason());
-  const rows = [...(await collegeChecks(ctx.db, season)), ...(await conferenceChecks(ctx.db, season)), ...(await postseasonChecks(ctx.db, season)), ...(await proChecks(ctx.db))];
+  const rows = [...(await collegeChecks(ctx.db, season)), ...(await conferenceChecks(ctx.db, season)), ...(await postseasonChecks(ctx.db, season)), ...(await proChecks(ctx.db)), ...(await photoChecks(ctx.db, season).catch(() => []))];
   if (rows.length) { const { error } = await ctx.db.from('stat_audit_runs').insert(rows); if (error) throw new Error(`stat audit: ${error.message}`); }
   for (const r of rows) ctx.note(r.check_key, `${(r.rate * 100).toFixed(1)}% of ${r.compared}`);
   ctx.inc('checks', rows.length);

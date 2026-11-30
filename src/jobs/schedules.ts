@@ -112,7 +112,9 @@ registerJob('weekly', async (ctx) => {
   await r.once('reconcile-games', { season, all: true });
   await r.once('compute-aggregates', { season });
   await r.once('compute-standings', { season });
-  await r.once('sync-site', { season, stages: ['bios'], skip_synced_since: r.since });
+  // Every roster once a week too (headshots, numbers, newcomers): the nightly pass only reads programs that played in
+  // the last two days, and from 2026-09 to 2026-11 that left 84% of the season's players without a headshot.
+  await r.once('sync-site', { season, stages: ['roster', 'bios'], concurrency: 6, skip_synced_since: r.since });
   await r.once('pq-health', {});
   await r.finish();
 });

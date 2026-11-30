@@ -135,6 +135,51 @@ export class HttpClient implements Fetcher {
     return this.global.add(() => this.queueFor(host, delayMs).add(() => this.fetchWithRetry(url, host, o.accept, cached ?? null, o.attempts, o.noStore, o.userAgent), { priority }), { priority }) as Promise<HttpResponseLike>;
   }
 
+  /** A binary read (a photo): the same refusals, robots.txt and per-host queue as `get`, no cache, one attempt with
+   *  retries on 429/5xx, and a size cap. Returns the bytes and the content type, or throws an HttpError. */
+  async getBytes(url: string, o: { maxBytes?: number; priority?: number; documentedApi?: boolean; accept?: string } = {}): Promise<{ status: number; url: string; bytes: Buffer; contentType: string | null }> {
+    const host = new URL(url).host;
+    const refused = this.opts.refuse?.(url);
+    if (refused) throw new HttpError(451, url, `do not crawl: ${refused}`);
+    if (this.opts.robots && !o.documentedApi && !(await this.opts.robots.allowed(url))) { this.stats.robotsBlocked += 1; throw new HttpError(999, url, `robots.txt disallows ${url}`); }
+    const priority = o.priority ?? 0;
+    const delayMs = o.documentedApi ? 0 : this.opts.robots?.crawlDelayMs?.(url) ?? 0;
+    const max = o.maxBytes ?? 8_000_000;
+    return this.global.add(() => this.queueFor(host, delayMs).add(async () => {
+      let lastErr: unknown = null;
+      for (let attempt = 1; attempt <= this.opts.maxAttempts; attempt += 1) {
+        this.stats.requests += 1;
+        const hs = this.hostStat(host); hs.requests += 1;
+        const headers: Record<string, string> = { 'user-agent': this.opts.userAgent, accept: o.accept ?? 'image/jpeg,image/png,image/webp,image/*;q=0.8,*/*;q=0.5' };
+        if (this.opts.contactEmail) headers.from = this.opts.contactEmail;
+        let res: Response;
+        try { res = await this.fetchFollowing(url, headers); } catch (err) {
+          if (err instanceof HttpError && err.status === 451) throw err;
+          lastErr = err; this.stats.errors += 1; hs.errors += 1; hs.lastError = err instanceof Error ? err.message : String(err); hs.lastErrorAt = new Date().toISOString();
+          if (attempt < this.opts.maxAttempts) await this.backoff(attempt, null);
+          continue;
+        }
+        if (res.status === 429 || res.status >= 500) {
+          lastErr = new HttpError(res.status, url); this.stats.errors += 1; hs.errors += 1; hs.lastError = `HTTP ${res.status}`; hs.lastErrorAt = new Date().toISOString();
+          if (res.status === 429) { this.stats.status429 += 1; hs.status429 += 1; }
+          try { await res.body?.cancel(); } catch { /* nothing to release */ }
+          if (attempt < this.opts.maxAttempts) await this.backoff(attempt, res.headers.get('retry-after'));
+          continue;
+        }
+        const declared = Number(res.headers.get('content-length') ?? 0);
+        if (declared > max) { try { await res.body?.cancel(); } catch { /* released */ } throw new HttpError(413, url, `${declared} bytes is over the ${max} byte cap`); }
+        const bytes = Buffer.from(await res.arrayBuffer());
+        this.opts.onRequest?.({ url, ok: res.ok, status: res.status, bytes: bytes.length });
+        if (!res.ok) throw new HttpError(res.status, url);
+        if (bytes.length > max) throw new HttpError(413, url, `${bytes.length} bytes is over the ${max} byte cap`);
+        return { status: res.status, url: res.url || url, bytes, contentType: res.headers.get('content-type') };
+      }
+      const err = lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      if (lastErr instanceof HttpError) throw lastErr;
+      throw new HttpError(0, url, err.message);
+    }, { priority }), { priority }) as Promise<{ status: number; url: string; bytes: Buffer; contentType: string | null }>;
+  }
+
   private async fetchWithRetry(url: string, host: string, accept: string | undefined, cached: { record: FetchRecord; body: string | null } | null, maxAttempts = this.opts.maxAttempts, noStore = false, userAgent?: string): Promise<HttpResponseLike> {
     let attempt = 0;
     let lastErr: unknown = null;

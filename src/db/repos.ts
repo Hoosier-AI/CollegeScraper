@@ -120,7 +120,9 @@ export async function writeRoster(db: Db, programId: string, season: number, hos
     const identity = {
       first_name: cleanName(p.firstName), last_name: cleanName(p.lastName), display_name: displayName(p.firstName, p.lastName), name_key: key,
       hometown_city: home.city, hometown_region: home.region, hometown_country: home.country, high_school: p.highSchool,
-      headshot_url: cleanHeadshotUrl(p.headshotUrl), bio_url: p.bioUrl,
+      // A roster page that lists a player without a photo today (a template change, a CDN hiccup) must not erase the
+      // one we have: the key is left out of the write when there is nothing new (2026-12).
+      ...(cleanHeadshotUrl(p.headshotUrl) ? { headshot_url: cleanHeadshotUrl(p.headshotUrl) } : {}), bio_url: p.bioUrl,
     };
     if (!playerId) {
       const { data, error } = await db.from('college_players').insert({ ...identity, site_player_ids: host && p.sitePlayerId ? { [host]: p.sitePlayerId } : {} }).select('id').single();
@@ -142,7 +144,7 @@ export async function writeRoster(db: Db, programId: string, season: number, hos
       player_id: playerId, program_id: programId, season, jersey: p.jersey, position: normalizePosition(p.positionRaw), position_raw: p.positionRaw,
       class_year: cls.year, class_raw: cls.raw, is_redshirt: cls.redshirt, is_grad: cls.grad, height_cm: heightToCm(p.heightRaw), weight_lb: p.weightLb,
       hometown_raw: p.hometownRaw, high_school: p.highSchool, previous_school: p.previousSchool, major: p.major, is_captain: p.isCaptain,
-      headshot_url: cleanHeadshotUrl(p.headshotUrl), bio_url: p.bioUrl, source, confidence: r.playerId ? r.confidence : 1,
+      ...(cleanHeadshotUrl(p.headshotUrl) ? { headshot_url: cleanHeadshotUrl(p.headshotUrl) } : {}), bio_url: p.bioUrl, source, confidence: r.playerId ? r.confidence : 1,
     };
     const { data, error } = await db.from('college_player_seasons').upsert(row, { onConflict: 'player_id,season,program_id' }).select('id').single();
     if (error) throw new Error(`upsert player_season ${key}: ${error.message}`);
