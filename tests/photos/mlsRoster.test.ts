@@ -9,6 +9,13 @@ describe('MLS club roster page', () => {
     const cards = parseMlsRoster(html);
     expect(cards.length).toBeGreaterThanOrEqual(2);
     expect(cards[0]).toEqual({ name: 'Kristijan Kahlina', number: 1, asset: 'mls-clt/cmrzol64fkeaz3v7mbe0' });
+    // The Red Bulls' cards name the player first, then the number; a jpg asset under another transform is the same asset.
+    expect(parseMlsRoster('<img alt="A.J. Marcucci | #1" src="https://images.mlssoccer.com/image/private/t_keep-aspect-ratio-e-mobile/f_auto/mls-rbny/kygk87ntkqwv69wlzw8w.jpg">')).toEqual([{ name: 'A.J. Marcucci', number: 1, asset: 'mls-rbny/kygk87ntkqwv69wlzw8w' }]);
+    expect(parseMlsRoster('<img alt="MNUFC Kitman Sale" src="https://images.mlssoccer.com/image/private/t_x/f_auto/mls-min/abc">')).toEqual([]);
+    // CF Montréal: the surname from the file name; a surname matches a squad player through matchCard's last-name path.
+    const mtl = parseMlsRoster('<img src=https://images.mlssoccer.com/image/upload/v1781541993/assets/mtl/Players_Cards/Vera_00_dyxh9h.png alt="Breza front"><img src=https://images.mlssoccer.com/image/upload/v1781541992/assets/mtl/Players_Cards/Vera_01_pfnzip.png alt="Breza back">');
+    expect(mtl).toEqual([{ name: 'Vera', number: null, asset: 'https://images.mlssoccer.com/image/upload/v1781541993/assets/mtl/Players_Cards/Vera_00_dyxh9h.png' }]);
+    expect(matchCard(mtl, { display_name: 'Luis Vera', last_name: 'Vera' })?.name).toBe('Vera');
     expect(squareUrl(cards[0]!.asset)).toBe('https://images.mlssoccer.com/image/private/t_editorial_squared_6_desktop_3x/f_png/mls-clt/cmrzol64fkeaz3v7mbe0.png');
   });
   it('matches a squad player by name, then by last name and number', () => {

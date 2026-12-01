@@ -5,36 +5,49 @@
 // their roster through the league's stats widget instead (no cards in the HTML): those are not read. Pure parser;
 // tests/photos/mlsRoster.test.ts.
 
-/** Club site per provider team id (pro_teams.id). Clubs whose roster is a widget (Sounders, Minnesota, RSL, San Diego,
- *  San Jose, Whitecaps, New England, Sporting KC) are left out on purpose; CF Montréal, Inter Miami and the Red Bulls
- *  answer 404 on /roster/ and are left out until their page is known. */
+/** Roster page per provider team id (pro_teams.id). Clubs whose roster is a widget (Sounders, Minnesota, RSL, San
+ *  Diego, San Jose, Whitecaps, New England, Sporting KC) are left out on purpose; CF Montréal's page carries no cards
+ *  either (2026-12-01). Inter Miami and the Red Bulls list theirs under /club/roster. */
 export const MLS_SITES: Record<number, string> = {
-  1608: 'www.atlutd.com', 16489: 'www.austinfc.com', 18310: 'www.charlottefootballclub.com', 1607: 'www.chicagofirefc.com',
-  2242: 'www.fccincinnati.com', 1610: 'www.coloradorapids.com', 1613: 'www.columbuscrew.com', 1615: 'www.dcunited.com',
-  1597: 'www.fcdallas.com', 1600: 'www.houstondynamofc.com', 1616: 'www.lafc.com', 1605: 'www.lagalaxy.com',
-  9569: 'www.nashvillesc.com', 1604: 'www.newyorkcityfc.com', 1598: 'www.orlandocitysc.com', 1599: 'www.philadelphiaunion.com',
-  1617: 'www.timbers.com', 20787: 'www.stlcitysc.com', 1601: 'www.torontofc.ca',
+  1608: 'https://www.atlutd.com/roster/', 16489: 'https://www.austinfc.com/roster/', 18310: 'https://www.charlottefootballclub.com/roster/', 1607: 'https://www.chicagofirefc.com/roster/',
+  2242: 'https://www.fccincinnati.com/roster/', 1610: 'https://www.coloradorapids.com/roster/', 1613: 'https://www.columbuscrew.com/roster/', 1615: 'https://www.dcunited.com/roster/',
+  1597: 'https://www.fcdallas.com/roster/', 1600: 'https://www.houstondynamofc.com/roster/', 1616: 'https://www.lafc.com/roster/', 1605: 'https://www.lagalaxy.com/roster/',
+  9569: 'https://www.nashvillesc.com/roster/', 1604: 'https://www.newyorkcityfc.com/roster/', 1598: 'https://www.orlandocitysc.com/roster/', 1599: 'https://www.philadelphiaunion.com/roster/',
+  1617: 'https://www.timbers.com/roster/', 20787: 'https://www.stlcitysc.com/roster/', 1601: 'https://www.torontofc.ca/roster/',
+  9568: 'https://www.intermiamicf.com/club/roster', 1602: 'https://www.newyorkredbulls.com/club/roster',
+  // CF Montréal: no cards, but its own "player card" images named by surname (assets/mtl/Players_Cards/<Surname>_00_<id>.png, the front).
+  1614: 'https://www.cfmontreal.com/club/joueurs',
 };
-export const rosterUrl = (host: string) => `https://${host}/roster/`;
+export const rosterUrl = (site: string) => site;
 
+/** `asset` is the platform's image id (squareUrl makes the address), or a whole address for a card that is its own file. */
 export interface RosterCard { name: string; number: number | null; asset: string }
 
 const SQUARE = 't_editorial_squared_6_desktop_3x';
 /** The player's photo as a 1000 px square (the platform's own transform of the same asset). */
 export const squareUrl = (asset: string) => `https://images.mlssoccer.com/image/private/${SQUARE}/f_png/${asset}.png`;
 
-/** Every player card on a roster page. */
+/** Every player card on a roster page: `alt="#7 - Name"` (most clubs) or `alt="Name | #7"` (the Red Bulls), with
+ *  the photo asset behind any of the platform's named transforms. */
 export function parseMlsRoster(html: string): RosterCard[] {
   const out: RosterCard[] = [];
   const seen = new Set<string>();
-  const re = /<img[^>]*\balt="#?(\d+)?\s*-?\s*([^"]+?)"[^>]*\b(?:data-src|src)="https:\/\/images\.mlssoccer\.com\/image\/private\/[^/"]+\/f_(?:png|auto|jpg)\/([a-z0-9-]+\/[a-z0-9]+)(?:\.[a-z]+)?"/gi;
+  // CF Montréal's cards: the surname is in the file name and the alt text is wrong on every one ("Breza front").
+  for (const m of html.matchAll(/(https:\/\/images\.mlssoccer\.com\/image\/upload\/v\d+\/assets\/mtl\/Players_Cards\/([A-Za-z-]+)_00_[a-z0-9]+\.png)/g)) {
+    if (seen.has(m[1]!)) continue;
+    seen.add(m[1]!);
+    out.push({ name: m[2]!.replace(/-/g, ' '), number: null, asset: m[1]! });
+  }
+  const re = /<img[^>]*\balt="([^"]+)"[^>]*\b(?:data-src|src)="https:\/\/images\.mlssoccer\.com\/image\/private\/[^/"]+\/f_(?:png|auto|jpg|jpeg|webp)\/([a-z0-9-]+\/[a-z0-9]+)(?:\.[a-z]+)?"/gi;
   for (const m of html.matchAll(re)) {
-    const name = m[2]!.replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-    const asset = m[3]!;
-    // Only roster cards: a number before the name, or an alt that is just a name (no article titles, which have no number).
-    if (!m[1] || !name || seen.has(asset)) continue;
+    const alt = m[1]!.replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    const asset = m[2]!;
+    const a = /^#(\d+)\s*-\s*(.+)$/.exec(alt) ?? (() => { const b = /^(.+?)\s*\|\s*#(\d+)$/.exec(alt); return b ? [b[0], b[2], b[1]] : null; })();
+    if (!a || seen.has(asset)) continue;
+    const name = String(a[2]).trim();
+    if (!name) continue;
     seen.add(asset);
-    out.push({ name, number: Number(m[1]), asset });
+    out.push({ name, number: Number(a[1]), asset });
   }
   return out;
 }
