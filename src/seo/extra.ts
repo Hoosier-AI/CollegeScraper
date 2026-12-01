@@ -2,6 +2,7 @@
 // rankings and coaches for Pro), server-rendered for search engines and no-JavaScript readers like the older ones:
 // a title, a canonical, breadcrumbs and an escaped summary with real names, numbers and links. Data from the same
 // queries the app uses.
+import { proPlayoffs } from '../pro/playoffs.js';
 import type { Db } from '../db/client.js';
 import { selectAll, selectIn } from '../db/client.js';
 import type { SitemapEntry } from './types.js';
@@ -88,6 +89,8 @@ export function makeExtraSeo(db: Db) {
       const [nm, nw, cm, cw, calendar] = await Promise.all([ncaaBracketFor(db, season, 'm'), ncaaBracketFor(db, season, 'w'), conferenceTournaments(db, season, 'm'), conferenceTournaments(db, season, 'w'), collegeCalendars(db, season)]);
       return { season, ncaa: { m: nm, w: nw }, conferences: { m: cm.tournaments, w: cw.tournaments }, calendar };
     },
+    /** The US playoffs page (/pro/playoffs?league=). */
+    proPlayoffs: (league: string) => proPlayoffs(db, league),
     async collegeTotw(season: number) {
       const [m, w] = await Promise.all((['m', 'w'] as const).map((gender) => collegeTeamOfWeek(db, { season, gender, division: 'd1', week: null, conference: null })));
       return { season, m: m!, w: w! };
@@ -273,6 +276,29 @@ export function tournamentBody(d: P<'tournament'>) {
     }
   }
   return wrapBody('rankings', [...college, { name: 'NCAA tournament', path: '/tournament' }], `<h1>NCAA Soccer Tournament ${esc(d.season)}</h1><p>The Division I men's and women's tournaments: the bracket with every result, each conference tournament with its champion (who takes the automatic bid), and every team's chances, played out thousands of times with Plaibook Elo.</p>${parts.join('') || '<p>The field is announced after the conference tournaments. Until then, see every team\'s chances of making it.</p>'}`);
+}
+
+// ---------- the US pro playoffs (MLS Cup Playoffs, NWSL) ----------
+export function proPlayoffsHead(d: NonNullable<P<'proPlayoffs'>>, ctx: HeadContext) {
+  const path = `/pro/playoffs${d.key === 'mls' ? '' : `?league=${d.key}`}`;
+  const champ = d.calendar.champion?.name ?? null;
+  const fav = d.odds?.find((o) => o.alive);
+  const where = champ ? `${champ} won ${d.key === 'mls' ? 'MLS Cup' : 'the title'}.` : d.calendar.current ? `Now: ${d.calendar.current.label}.` : '';
+  return page(ctx, path, `${d.season} ${d.title}: Bracket, Schedule and Odds${SUFFIX}`,
+    `The ${d.season} ${d.title}: the seeded bracket with every series and result, the schedule, and each team's chances of reaching every round${fav && !champ ? ` (favourite: ${fav.team.name}, ${Math.round((fav.rounds[fav.rounds.length - 1] ?? 0) * 100)}%)` : ''}. ${where}`.trim(),
+    [...proHome, { name: d.title, path }]);
+}
+export function proPlayoffsBody(d: NonNullable<P<'proPlayoffs'>>) {
+  const team = (t: { name: string | null; seed: number | null; id: string | null } | null) => (!t ? 'TBD' : `${t.seed ? `(${esc(t.seed)}) ` : ''}${esc(t.name ?? 'TBD')}`);
+  const parts: string[] = [];
+  if (d.calendar.champion) parts.push(`<p>Champion: ${esc(d.calendar.champion.name ?? '')}.</p>`);
+  for (const r of d.bracket?.rounds ?? []) {
+    const games = r.games.filter((x): x is NonNullable<typeof x> => !!x && !!(x.home || x.away));
+    if (!games.length) continue;
+    parts.push(`<h2>${esc(r.label)}</h2><ul>${games.map((x) => `<li>${team(x.home)} ${x.home?.score != null ? esc(`${x.home.score}-${x.away?.score ?? ''}`) : 'v'} ${team(x.away)}${x.series ? ' (series)' : x.pens ? ' (penalties)' : ''}${x.to ? ` ${a(x.to, 'match')}` : ''}</li>`).join('')}</ul>`);
+  }
+  if (d.odds?.length) parts.push(`<h2>Chances by round</h2>${table(`${d.title} chances`, ['Team', ...d.odds_labels], d.odds.filter((o) => o.alive).map((o) => tr([esc(o.team.name ?? ''), ...o.rounds.map((v) => esc(`${Math.round(v * 100)}%`))])))}`);
+  return wrapBody('pro', [...proHome, { name: d.title, path: '/pro/playoffs' }], `<h1>${esc(d.season)} ${esc(d.title)}</h1><p>The bracket with every series and result, the schedule and each team's chances, the rest of the bracket played out 20,000 times with Plaibook Elo.</p>${parts.join('') || '<p>The bracket appears when the regular season ends.</p>'}`);
 }
 
 export function collegeTotwHead(d: P<'collegeTotw'>, ctx: HeadContext) {

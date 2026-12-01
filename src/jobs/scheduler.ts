@@ -81,6 +81,7 @@ export const SCHEDULE: ScheduleEntry[] = [
   { job: 'stat-audit', label: 'Data quality: stat audit', cadence: 'daily 12:10 UTC', due: (c) => c.h === 12 && c.m === 10 },
   { job: 'college-elo', label: 'College: Plaibook Elo', cadence: 'daily 10:50 UTC', due: (c) => c.h === 10 && c.m === 50 },
   { job: 'college-sims', label: 'College: season simulations (tournament odds)', cadence: 'every 3 hours at :55, Aug–Dec (after Elo at 10:50 UTC); nothing changes out of season', due: (c) => c.m === 55 && c.h % 3 === 2 && inSeason(c) },
+  { job: 'pro-playoff-sims', label: 'Pro: playoff simulations (MLS, NWSL chances by round)', cadence: 'every hour at :45; does nothing unless a US playoff is on', due: (c) => c.m === 45 },
   { job: 'pro-elo', label: 'Pro: Plaibook Elo', cadence: 'daily 11:50 UTC', due: (c) => c.h === 11 && c.m === 50 },
   { job: 'intl-elo', label: 'International: Plaibook Elo', cadence: 'daily 11:40 UTC (when results changed)', due: (c) => c.h === 11 && c.m === 40 },
   { job: 'asa-salaries', label: 'Sources: MLS salaries', cadence: 'Mondays 08:55 UTC', due: (c) => c.dow === 1 && c.h === 8 && c.m === 55 },

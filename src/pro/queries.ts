@@ -320,10 +320,13 @@ export async function league(db: Db, slug: string, season?: number | null) {
   const s = season ?? lg.current_season ?? seasons[0]?.season ?? null;
   if (s == null) return { league: { ...leagueRef(lg), enabled: lg.enabled as boolean, current_season: (lg.current_season ?? null) as number | null }, season: null, seasons: [] as number[], standings: [] as ProStandingGroup[], results: [] as ProMatchRow[], fixtures: [] as ProMatchRow[], scorers: [] as ProLeaderRow[], assists: [] as ProLeaderRow[], teams: 0, champions: [] as { season: number; teams: { team: ProTeamRef; group: string; points: number | null }[] }[], team_table: [] as any[] };
   const now = new Date().toISOString();
+  // Fixtures from two days back: a game still 'scheduled' after its kickoff (the result not in yet) stays listed
+  // until the next read corrects it, instead of dropping out of both lists.
+  const since = new Date(Date.now() - 2 * 86400_000).toISOString();
   const [standings, results, fixtures, scorers, assisters, teamCount] = await Promise.all([
     standingsFor(db, lg.id, s),
     db.from('pro_fixtures').select(FIXTURE_SELECT).eq('league_id', lg.id).eq('season', s).in('status', ['final', 'live']).order('kickoff', { ascending: false }).limit(30),
-    db.from('pro_fixtures').select(FIXTURE_SELECT).eq('league_id', lg.id).eq('season', s).eq('status', 'scheduled').gte('kickoff', now).order('kickoff').limit(30),
+    db.from('pro_fixtures').select(FIXTURE_SELECT).eq('league_id', lg.id).eq('season', s).eq('status', 'scheduled').gte('kickoff', since).order('kickoff').limit(30),
     leadersFor(db, lg.id, s, 'goals'),
     leadersFor(db, lg.id, s, 'assists'),
     db.from('pro_team_season_stats').select('team_id', { count: 'exact', head: true }).eq('league_id', lg.id).eq('season', s),

@@ -1,5 +1,6 @@
 // The frame around every page: a one-line top bar, a bottom tab bar on phones, the season/gender controls,
 // and the pages shown when a route is missing or throws.
+import { promotedPlayoff } from '../lib/playoffs';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Link, NavLink, isRouteErrorResponse, useLocation, useRouteError, useSearchParams } from 'react-router-dom';
 import { ChevronDown, Gauge, Home as HomeIcon, MoreHorizontal, Search, Shield, Star, X } from 'lucide-react';
@@ -69,7 +70,8 @@ const barLink = (on: boolean) => `whitespace-nowrap rounded-md px-2.5 py-1.5 tex
 function AreaNav({ area, admin }: { area: Section; admin: boolean }) {
   const { pathname } = useLocation();
   const { calendar, gender } = useFilters();
-  const { slots, more } = areaNav(area, { tournament: calendar?.[gender]?.promote });
+  const playoff = promotedPlayoff(calendar?.pro, gender);
+  const { slots, more } = areaNav(area, { tournament: calendar?.[gender]?.promote, playoffs: playoff ? 'Playoffs' : null });
   const extras = admin ? [...more, ADMIN_ITEM] : more;
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);

@@ -383,6 +383,10 @@ export function registerSeo(app: FastifyInstance, opts: SeoOptions) {
       const d = await x.proCoach(id); return d ? { head: ex.proCoachHead(d, id, ctx()), body: ex.proCoachBody(d, id) } : null;
     }));
     app.get('/team-of-the-week', (req, reply) => serve(req, reply, keyOf(req), async () => { const d = await x.collegeTotw(season(req)); return { head: ex.collegeTotwHead(d, ctx()), body: ex.collegeTotwBody(d) }; }));
+    app.get('/pro/playoffs', (req, reply) => serve(req, reply, `${keyOf(req)}|${(req.query as Record<string, string>)?.league === 'nwsl' ? 'nwsl' : 'mls'}`, async () => {
+      const league = (req.query as Record<string, string>)?.league === 'nwsl' ? 'nwsl' : 'mls';
+      const d = await x.proPlayoffs(league); return d ? { head: ex.proPlayoffsHead(d, ctx()), body: ex.proPlayoffsBody(d) } : null;
+    }));
     app.get('/tournament', (req, reply) => serve(req, reply, keyOf(req), async () => { const d = await x.tournament(season(req)); return { head: ex.tournamentHead(d, ctx()), body: ex.tournamentBody(d) }; }));
     app.get('/pro/referees', (req, reply) => serve(req, reply, keyOf(req), async () => { const d = await x.proReferees(); return { head: ex.proRefereesHead(d, ctx()), body: ex.proRefereesBody(d) }; }));
     app.get('/pro/referees/:slug', (req: P<{ slug: string }>, reply) => serve(req, reply, keyOf(req), async () => {

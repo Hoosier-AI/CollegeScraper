@@ -3,6 +3,7 @@
 // results, streaks, clean sheets, penalties, cards by minute), transfers in and out, results and fixtures. A national team (its page is International's) has its history instead of
 // transfers.
 import { PageActions } from '../../components/PageActions';
+import { TeamPlayoffStrip } from '../../components/PlayoffStrip';
 import { NewsFeed, NewsSection, RailNews } from '../../components/news/News';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
@@ -142,6 +143,7 @@ export default function ProTeam() {
           </div>
         )}
       </ProHero>
+      <TeamPlayoffStrip teamId={t.id} leagueIds={d.competitions.map((c) => c.league?.id).filter((x): x is number => x != null)} />
       {d.injuries.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-loss/10 px-3 py-2 text-sm text-loss">
           <Ambulance size={16} aria-hidden /><span className="font-medium">Unavailable:</span>

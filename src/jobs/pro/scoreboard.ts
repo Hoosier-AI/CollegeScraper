@@ -12,6 +12,10 @@ import type { Db } from '../../db/client.js';
 import { coverageOf } from './coverage.js';
 import { noticesFor, notifyPlaibookPro, type ProNotice } from './notify.js';
 import { observeProFixtures } from '../../push/snapshots.js';
+import { PLAYOFF_FORMATS } from '../../pro/playoffFormats.js';
+import { roundRank } from '../../pro/bracket.js';
+import { isUsScene } from '../../sources/apiFootball/leagues.js';
+import type { ApiFootball } from '../../sources/apiFootball/client.js';
 
 /** Store the fixtures of enabled competitions; returns how many finals still need detail. */
 export async function storeFixtures(db: Db, items: AfFixtureItem[], leagues: Map<number, LeagueInfo>): Promise<{ stored: number; finals: number; skipped: number }> {
@@ -49,11 +53,58 @@ export async function proScoreboard(ctx: JobContext): Promise<void> {
       ctx.inc('fixtures', r.stored); ctx.inc('skipped_disabled', r.skipped); finals += r.finals;
       await ctx.heartbeat();
     }
+    // Once an hour: the US playoffs' own fixtures (a Game 3 or the next round appears in no day's list until it is
+    // played or scheduled) and the games stuck on 'scheduled' after kickoff.
+    if (!given.length && days.length > 1) {
+      try { finals += await playoffSeasons(ctx, api, leagues); } catch (e) { ctx.note('playoffs_error', String((e as Error).message ?? e).slice(0, 200)); }
+      try { await stuckGames(ctx, api, leagues); } catch (e) { ctx.note('stuck_error', String((e as Error).message ?? e).slice(0, 200)); }
+    }
     ctx.inc('finals', finals);
     if (finals) await enqueue(ctx.db, 'pro-final-detail', {});
     // App alerts: a final pro-live did not see end still gets its full-time alert (one already sent is not repeated).
     try { const n = await observeProFixtures(ctx.db, pushFinals); if (n) ctx.inc('push_events', n); } catch { /* alerts never stop the scores */ }
   });
+}
+
+const DAY = 86400_000;
+
+/** While a US playoff is on (a playoff game in the last 12 or next 20 days, or the regular season just over): its
+ *  season's fixtures, one request, keeping only the playoff rounds (the season's other 500 games are left alone). */
+async function playoffSeasons(ctx: JobContext, api: ApiFootball, leagues: Map<number, LeagueInfo>): Promise<number> {
+  let finals = 0;
+  const now = Date.now();
+  for (const f of Object.values(PLAYOFF_FORMATS)) {
+    const l = leagues.get(f.league);
+    if (!l?.enabled || l.current_season == null) continue;
+    const { data } = await ctx.db.from('pro_fixtures').select('kickoff,round,status').eq('league_id', f.league).eq('season', l.current_season)
+      .gte('kickoff', new Date(now - 14 * DAY).toISOString()).lte('kickoff', new Date(now + 20 * DAY).toISOString()).limit(400);
+    const rows = (data ?? []) as { kickoff: string; round: string | null; status: string }[];
+    const playoff = rows.some((r) => roundRank(r.round).stage === 'knockout');
+    // The regular season just ended and the bracket is not out yet: its last games within 10 days, none still to play.
+    const regular = rows.filter((r) => roundRank(r.round).stage === 'league');
+    const justOver = regular.length > 0 && regular.every((r) => r.status === 'final') && regular.some((r) => Date.parse(r.kickoff) > now - 10 * DAY);
+    if (!playoff && !justOver) continue;
+    const res = await api.get<AfFixtureItem>('fixtures', { league: f.league, season: l.current_season });
+    const items = res.response.filter((it) => roundRank(it.league.round).stage !== 'league');
+    const r = await storeFixtures(ctx.db, items, leagues);
+    ctx.inc(`playoff_fixtures_${f.key}`, r.stored); finals += r.finals;
+    await ctx.heartbeat();
+  }
+  return finals;
+}
+
+/** US-scene games still 'scheduled' or 'live' 3 hours after kickoff (up to 14 days back): read again by id. A result
+ *  the day lists missed (a late final, a kickoff moved past midnight) would otherwise drop out of every list. */
+async function stuckGames(ctx: JobContext, api: ApiFootball, leagues: Map<number, LeagueInfo>): Promise<void> {
+  const now = Date.now();
+  const us = [...leagues.values()].filter((l) => l.enabled && isUsScene(l.id, l.country)).map((l) => l.id);
+  if (!us.length) return;
+  const { data } = await ctx.db.from('pro_fixtures').select('id').in('status', ['scheduled', 'live']).in('league_id', us)
+    .lt('kickoff', new Date(now - 3 * 3600_000).toISOString()).gt('kickoff', new Date(now - 14 * DAY).toISOString()).order('kickoff', { ascending: false }).limit(40);
+  const ids = ((data ?? []) as { id: number }[]).map((r) => Number(r.id));
+  if (!ids.length) return;
+  await fetchDetails(ctx, api, ids, leagues);
+  ctx.inc('stuck_reread', ids.length);
 }
 
 /** True when the scheduler should run pro-live: something is in play, or kicks off within the next few minutes. */

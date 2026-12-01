@@ -4,17 +4,21 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from './api';
 import { useProGender } from './proGender';
 import { seasonForDate, type CollegeCalendar } from './season';
+import type { PlayoffKey, ProPlayoffCalendar } from './playoffs';
+
+/** /api/meta's calendar: the college season per gender, and the US pro playoffs (calendar.pro.mls / .nwsl). */
+export type SiteCalendar = Record<'m' | 'w', CollegeCalendar> & { pro?: Partial<Record<PlayoffKey, ProPlayoffCalendar | null>> };
 
 export interface Filters {
   season: number; gender: 'm' | 'w'; seasons: number[]; currentSeason: number | null;
   /** Where the current season stands, per gender (/api/meta; null until it lands). */
-  calendar: Record<'m' | 'w', CollegeCalendar> | null;
+  calendar: SiteCalendar | null;
 }
 const Ctx = createContext<Filters>({ season: seasonForDate(), gender: 'm', seasons: [], currentSeason: null, calendar: null });
 
 export function FiltersProvider({ children }: { children: ReactNode }) {
   const [sp] = useSearchParams();
-  const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<{ currentSeason: number; seasons: number[]; calendar?: Record<'m' | 'w', CollegeCalendar> }>('/api/meta') });
+  const meta = useQuery({ queryKey: ['meta'], queryFn: () => api<{ currentSeason: number; seasons: number[]; calendar?: SiteCalendar }>('/api/meta') });
   const season = Number(sp.get('season') ?? meta.data?.currentSeason ?? seasonForDate());
   // The one Men/Women setting, shared with Pro and International (?gender wins, then the stored choice).
   const [gender] = useProGender();

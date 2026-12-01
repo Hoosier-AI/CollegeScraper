@@ -18,7 +18,7 @@ export interface BracketGame { id: string | null; position: number; date: string
    *  the aggregate, or games won in a `series`), and the shootout score. */
   to?: string | null; legs?: { home: number | null; away: number | null; date: string }[]; pens?: [number, number] | null; series?: boolean }
 export interface BracketRound { number: number; label: string; games: (BracketGame | null)[] }
-export interface BracketData { rounds: BracketRound[]; champion: BracketTeam | null; complete: boolean; teams: number }
+export interface BracketData { rounds: BracketRound[]; champion: BracketTeam | null; complete: boolean; teams: number; /** A seeded bracket with two conferences: each half's name, top (left) half first. */ halves?: [string, string] | null }
 
 const H = 56, GAP = 10, PITCH = H + GAP, CGAP = 22, HEAD = 26;
 const has = (g: BracketGame | null | undefined, id: string | null) => !!id && !!g && (g.home?.id === id || g.away?.id === id);
@@ -55,11 +55,14 @@ export function BracketCard({ g, feedsFrom, champion, hl }: { g: BracketGame | n
       </div>
     );
   }
-  const final = g.status === 'final' || g.status === 'live';
+  // A series under way (MLS Round One at 1-1): games won so far, and the next game when it is scheduled.
+  const seriesOn = !!g.series && g.status !== 'final' && g.home?.score != null && g.away?.score != null;
+  const final = g.status === 'final' || g.status === 'live' || seriesOn;
   const decided = g.status === 'final' && !!(g.home?.winner || g.away?.winner);
+  const nextGame = seriesOn && g.date && Date.parse(g.date) > Date.now() - 3 * 3600_000 ? `G${(g.legs?.filter((l) => l.home != null && l.away != null).length ?? 0) + 1} ${fmt.day(g.date)}` : null;
   // Notes sit on a line inside the card: how a played game was won (on the winner's line), "Live", or the date to come.
   const how = g.status === 'final' ? (g.pens ? `pens ${g.pens[0]}-${g.pens[1]}` : g.shootout ? 'pens' : (g.legs?.length ?? 0) > 1 ? (g.series ? 'series' : 'agg') : g.overtime ? 'OT' : null) : null;
-  const homeTag = g.status === 'live' ? 'Live' : g.status !== 'final' && g.date ? fmt.day(g.date) : how && g.home?.winner ? how : null;
+  const homeTag = g.status === 'live' ? 'Live' : seriesOn ? nextGame ?? 'series' : g.status !== 'final' && g.date ? fmt.day(g.date) : how && g.home?.winner ? how : null;
   const awayTag = how && g.away?.winner ? how : null;
   const body = (
     <>
@@ -130,13 +133,13 @@ function Wide({ b, hl }: { b: BracketData; hl: Hl }) {
     <div className="stack">
       <div className="overflow-x-auto pb-2">
         <div className="flex w-max items-center gap-3 lg:mx-auto">
-          <Tree cols={side.map((c) => half(c, false))} colW={172} hl={hl} />
+          <div className="shrink-0">{b.halves && <p className="mb-1 text-2xs font-semibold uppercase tracking-wide text-chalk-500">{b.halves[0]}</p>}<Tree cols={side.map((c) => half(c, false))} colW={172} hl={hl} /></div>
           <div className="grid w-44 shrink-0 justify-items-center gap-3 text-chalk-500">
             <Trophy size={28} strokeWidth={1.5} aria-hidden />
             {b.champion ? <span className="flex items-center gap-2 text-sm font-semibold text-chalk-100"><TeamLogo src={b.champion.logo} seo={b.champion.seo} name={b.champion.name} size={22} />{b.champion.name}</span> : <span className="text-xs">{cols[last]!.round.label}</span>}
             <div className="w-full" style={{ height: H }}><BracketCard g={final} hl={hl} feedsFrom={feedLabel(cols[last - 1]?.games, 0)} champion={b.complete} /></div>
           </div>
-          <Tree cols={side.map((c) => half(c, true))} colW={172} hl={hl} mirror />
+          <div className="shrink-0">{b.halves && <p className="mb-1 text-right text-2xs font-semibold uppercase tracking-wide text-chalk-500">{b.halves[1]}</p>}<Tree cols={side.map((c) => half(c, true))} colW={172} hl={hl} mirror /></div>
         </div>
       </div>
       {earlier.map((c) => c.games.some(Boolean) && (
@@ -169,6 +172,7 @@ function Narrow({ b, hl }: { b: BracketData; hl: Hl }) {
       <ol className="space-y-3">
         {pairs.map((pair, k) => (pair.some((i) => sel.games[i] || prev?.[2 * i] || prev?.[2 * i + 1]) ? (
           <li key={k} className="grid grid-cols-[minmax(0,1fr)_12px] gap-x-1.5">
+            {b.halves && pairs.length > 1 && (k === 0 || k === pairs.length / 2) && <p className="col-span-2 pb-1 text-2xs font-semibold uppercase tracking-wide text-chalk-500">{b.halves[k === 0 ? 0 : 1]}</p>}
             <div className="space-y-1.5">{pair.map((i) => (sel.games[i] || prev?.[2 * i] || prev?.[2 * i + 1] ? <div key={i} style={{ height: H }}><BracketCard g={sel.games[i] ?? null} hl={hl} feedsFrom={feedLabel(prev, i)} champion={!next && b.complete} /></div> : null))}</div>
             {next && both(pair) ? <div aria-hidden className="rounded-r border-y border-r border-field-600" style={{ margin: `${H / 2}px 0` }} /> : <span />}
             {next && both(pair) && <p className="col-span-2 pt-1 text-right text-[11px] text-chalk-500">Winners meet in the {next.round.label.toLowerCase()}</p>}

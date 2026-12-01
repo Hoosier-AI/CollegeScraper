@@ -129,6 +129,9 @@ function GameGrid({ games }: { games: BracketGame[] }) {
   return <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">{games.map((g, i) => <li key={g.id ?? i} className="h-14"><BracketCard g={g} /></li>)}</ol>;
 }
 
+/** Leagues whose playoffs have their own page (/pro/playoffs). */
+const PLAYOFF_PAGE: Record<string, 'mls' | 'nwsl'> = { 'usa-major-league-soccer': 'mls', 'usa-nwsl-women': 'nwsl' };
+
 function Knockout({ k, name }: { k: KnockoutData; name: string }) {
   // The latest preliminary round first: the one closest to the bracket.
   const earlier = [...k.preliminary].reverse();
@@ -248,6 +251,7 @@ export default function ProLeague() {
           </aside>
         </div>
       )}
+      {tab === 'knockout' && PLAYOFF_PAGE[slug] && <p className="text-sm text-chalk-400">Every series, the schedule and each team's chances: <Link to={`/pro/playoffs${PLAYOFF_PAGE[slug] === 'mls' ? '' : '?league=nwsl'}`} className="font-medium text-pitch-400 hover:text-pitch-300">{PLAYOFF_PAGE[slug] === 'mls' ? 'MLS Cup Playoffs' : 'NWSL Playoffs'}</Link></p>}
       {tab === 'knockout' && (ko.data ? <Knockout k={ko.data} name={l.name} />
         : ko.isLoading ? <Skeleton className="h-96" />
         : ko.error && !(ko.error instanceof ApiError && ko.error.status === 404) ? <ErrorBox error={ko.error} retry={() => ko.refetch()} />

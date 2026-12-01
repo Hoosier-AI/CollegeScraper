@@ -1,4 +1,5 @@
 // Read helpers for the stats-viewer API. Service-role reads (internal tool).
+import { proPlayoffCalendars } from '../pro/playoffs.js';
 import { publicHonor } from '../college/bioText.js';
 import type { Db } from '../db/client.js';
 import { selectAll, selectIn, kvGet } from '../db/client.js';
@@ -22,7 +23,9 @@ export async function meta(db: Db) {
   ]);
   const currentSeason = seasonForDate();
   // Where the season stands (src/college/calendar.ts): the site's Home band, nav badge and tournament wording read it here.
-  const calendar = await collegeCalendars(db, currentSeason);
+  // The US pro playoffs too (src/pro/playoffCalendar.ts): calendar.pro.mls / .nwsl, `promote` while they are on.
+  const [college, pro] = await Promise.all([collegeCalendars(db, currentSeason), proPlayoffCalendars(db).catch(() => ({}))]);
+  const calendar = { ...college, pro };
   return { seasons: seasons.map((s) => s.season), currentSeason, genders: ['m', 'w'], divisions: ['d1', 'd2', 'd3'], conferences: confs, calendar };
 }
 

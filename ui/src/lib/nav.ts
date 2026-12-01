@@ -48,6 +48,7 @@ export const AREA_NAV: Record<Section, { slots: NavItem[]; more: NavItem[] }> = 
       slot('news', '/pro/news', 'News'),
     ],
     more: [
+      { key: 'playoffs', to: '/pro/playoffs', label: 'MLS and NWSL playoffs', icon: Network, hint: 'The bracket, every series and each team\'s chances' },
       { key: 'abroad', to: '/pro/abroad', label: 'Americans abroad', icon: Globe, hint: 'Americans at clubs outside the US' },
       { key: 'college', to: '/pro/college', label: 'College to Pro', icon: GraduationCap, hint: 'Pros by the college they played for' },
       { key: 'transfers', to: '/pro/transfers', label: 'Transfers', icon: ArrowLeftRight, hint: 'The latest moves in and out of US clubs' },
@@ -75,14 +76,16 @@ export const AREA_NAV: Record<Section, { slots: NavItem[]; more: NavItem[] }> = 
 
 /** The area's menu for today. College: while the tournaments are on (the conference tournaments, Selection Monday,
  *  the NCAA tournament, the College Cup: the calendar's `promote`), the NCAA tournament page moves out of More into
- *  the bar, right after Conferences, with a mark; the rest of the year it stays under More. */
-export function areaNav(area: Section, opts: { tournament?: boolean | null } = {}): { slots: NavItem[]; more: NavItem[] } {
+ *  the bar, right after Conferences, with a mark; the rest of the year it stays under More. Pro: the same for the US
+ *  playoffs (MLS Cup Playoffs, NWSL) while one is on (`playoffs` = its menu label). */
+export function areaNav(area: Section, opts: { tournament?: boolean | null; playoffs?: string | null } = {}): { slots: NavItem[]; more: NavItem[] } {
   const n = AREA_NAV[area];
-  if (area !== 'college' || !opts.tournament) return n;
-  const t = n.more.find((i) => i.key === 'tournament');
+  const key = area === 'college' && opts.tournament ? 'tournament' : area === 'pro' && opts.playoffs ? 'playoffs' : null;
+  if (!key) return n;
+  const t = n.more.find((i) => i.key === key);
   if (!t) return n;
-  const promoted: NavItem = { ...t, label: 'Tournament', badge: 'Live' };
-  return { slots: [...n.slots.slice(0, 2), promoted, ...n.slots.slice(2)], more: n.more.filter((i) => i.key !== 'tournament') };
+  const promoted: NavItem = { ...t, label: key === 'tournament' ? 'Tournament' : opts.playoffs!, badge: 'Live' };
+  return { slots: [...n.slots.slice(0, 2), promoted, ...n.slots.slice(2)], more: n.more.filter((i) => i.key !== key) };
 }
 
 /** The phone bar (2026-11 redesign): the same five on every page. Scores, My teams, Competitions and Stats, then More.
@@ -92,7 +95,7 @@ export function phoneBar(area: Section): (NavItem & { lit: string[] })[] {
   return [
     { key: 'scores', to: '/', label: 'Scores', icon: CalendarDays, lit: [s.matches] },
     { key: 'following', to: '/following', label: 'My teams', icon: Star, lit: ['/following'] },
-    { key: 'competitions', to: s.competitions, label: 'Competitions', icon: Trophy, lit: [s.competitions, ...(area === 'college' ? ['/tournament'] : [])] },
+    { key: 'competitions', to: s.competitions, label: 'Competitions', icon: Trophy, lit: [s.competitions, ...(area === 'college' ? ['/tournament'] : area === 'pro' ? ['/pro/playoffs'] : [])] },
     { key: 'stats', to: s.leaders, label: 'Stats', icon: BarChart3, lit: [s.leaders, s.players, s.rankings] },
   ];
 }

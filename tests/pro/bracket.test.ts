@@ -217,7 +217,7 @@ describe('third place, groups, unfinished brackets and preliminary rounds', () =
   });
   it('a competition with no knockout round has no bracket', () => {
     const k = cupKnockout([fx('Regular Season - 1', '2026-06-01', 'A', 1, 0, 'C'), fx('Group Stage - 1', '2026-06-01', 'B', 1, 1, 'D')], link);
-    expect(k).toEqual({ bracket: null, third_place: null, preliminary: [] });
+    expect(k).toEqual({ bracket: null, halves: null, third_place: null, preliminary: [] });
   });
   it('an unfinished bracket: later rounds empty, no champion', () => {
     const k = cupKnockout([
@@ -340,5 +340,73 @@ describe('real competitions (latest 30 results each)', () => {
     expect(semi.pens).toEqual([4, 5]); expect(winner(semi)).toBe('Monterrey');
     expect(b.champion?.name).toBe('Toluca');
     expect(names(k.third_place)).toBe('Leon v Club America');
+  });
+});
+
+describe('MLS Cup Playoffs 2026 (the format: series, seeds, conference halves)', () => {
+  // The real results (plaibook.live data, 2026-12-01): a wild card each side, then a best-of-three Round One where a
+  // game level after 90 minutes goes straight to a shootout. Three series were 1-1 with Game 3 still to play.
+  const SEEDS: [string, number, string][] = [
+    ['Nashville', 1, 'Eastern Conference'], ['Miami', 2, 'Eastern Conference'], ['New England', 3, 'Eastern Conference'], ['Chicago', 4, 'Eastern Conference'],
+    ['Charlotte', 5, 'Eastern Conference'], ['Philadelphia', 6, 'Eastern Conference'], ['Columbus', 7, 'Eastern Conference'], ['Orlando', 8, 'Eastern Conference'], ['Cincinnati', 9, 'Eastern Conference'],
+    ['Vancouver', 1, 'Western Conference'], ['Dallas', 2, 'Western Conference'], ['St. Louis', 3, 'Western Conference'], ['San Jose', 4, 'Western Conference'],
+    ['Houston', 5, 'Western Conference'], ['LAFC', 6, 'Western Conference'], ['Portland', 7, 'Western Conference'], ['Seattle', 8, 'Western Conference'], ['RSL', 9, 'Western Conference'],
+  ];
+  const seeds = () => new Map(SEEDS.map(([n, s, g]) => [tid(n), { seed: s, group: g }]));
+  const opts = () => ({ labels: { 32: 'Wild Card', 16: 'Round One', 8: 'Conference Semifinals', 4: 'Conference Finals', 2: 'MLS Cup' }, bestOf: { 16: 3 }, seeds: seeds() });
+  const R1 = 'Round of 16';
+  const rows = (): CupFixture[] => [
+    fx('Round of 32', '2026-11-19', 'Orlando', 1, 3, 'Cincinnati'), fx('Round of 32', '2026-11-19', 'Seattle', 1, 1, 'RSL', pens(2, 4)),
+    fx(R1, '2026-11-21', 'New England', 2, 0, 'Philadelphia'), fx(R1, '2026-11-21', 'Dallas', 3, 0, 'Portland'), fx(R1, '2026-11-21', 'Miami', 0, 3, 'Columbus'),
+    fx(R1, '2026-11-22', 'Nashville', 0, 1, 'Cincinnati'), fx(R1, '2026-11-22', 'Chicago', 1, 2, 'Charlotte'), fx(R1, '2026-11-22', 'Vancouver', 2, 0, 'RSL'),
+    fx(R1, '2026-11-23', 'St. Louis', 3, 2, 'LAFC'), fx(R1, '2026-11-24', 'San Jose', 2, 1, 'Houston'),
+    fx(R1, '2026-11-27', 'Columbus', 1, 0, 'Miami'), fx(R1, '2026-11-27', 'RSL', 0, 1, 'Vancouver'), fx(R1, '2026-11-28', 'Charlotte', 2, 1, 'Chicago'),
+    fx(R1, '2026-11-28', 'Houston', 3, 2, 'San Jose'), fx(R1, '2026-11-28', 'Philadelphia', 1, 0, 'New England'), fx(R1, '2026-11-28', 'Cincinnati', 1, 0, 'Nashville'),
+    fx(R1, '2026-11-28', 'LAFC', 4, 1, 'St. Louis'), fx(R1, '2026-11-28', 'Portland', 2, 2, 'Dallas', pens(3, 5)),
+    // Game 3s, to play.
+    fx(R1, '2026-12-02', 'New England', null, null, 'Philadelphia'), fx(R1, '2026-12-02', 'St. Louis', null, null, 'LAFC'), fx(R1, '2026-12-02', 'San Jose', null, null, 'Houston'),
+  ];
+  const first = (k: ReturnType<typeof cupKnockout>) => k.bracket!.rounds[0]!.games;
+  const find = (k: ReturnType<typeof cupKnockout>, team: string) => first(k).find((g) => g?.home?.name === team || g?.away?.name === team)!;
+
+  it('names the rounds as MLS does and lists the wild card before the bracket', () => {
+    const k = cupKnockout(rows(), link, opts());
+    expect(k.bracket!.rounds.map((r) => r.label)).toEqual(['Round One', 'Conference Semifinals', 'Conference Finals', 'MLS Cup']);
+    expect(k.preliminary.map((p) => p.label)).toEqual(['Wild Card']);
+    expect(k.preliminary[0]!.games.map(winner)).toEqual(['Cincinnati', 'RSL']);
+    expect(k.halves).toEqual(['Eastern Conference', 'Western Conference']);
+  });
+  it('a 2-0 sweep is over without its third game; a 1-1 series is still on', () => {
+    const k = cupKnockout(rows(), link, opts());
+    const nsh = find(k, 'Nashville');
+    expect(nsh.series).toBe(true); expect(nsh.status).toBe('final');
+    expect([nsh.home!.score, nsh.away!.score]).toEqual([0, 2]); expect(winner(nsh)).toBe('Cincinnati');
+    const ne = find(k, 'New England');
+    expect(ne.status).toBe('scheduled'); expect([ne.home!.score, ne.away!.score]).toEqual([1, 1]); expect(winner(ne)).toBeNull();
+    expect(ne.legs).toHaveLength(3);
+    // The card opens Game 3, the next to play.
+    expect(ne.to).toBe('/pro/matches/2026-12-02-new england-vs-philadelphia');
+  });
+  it('a game won in the shootout counts as a win (Dallas at Portland)', () => {
+    const dal = find(cupKnockout(rows(), link, opts()), 'Dallas');
+    expect([dal.home!.score, dal.away!.score]).toEqual([2, 0]); expect(winner(dal)).toBe('Dallas');
+    expect(dal.legs).toHaveLength(2);
+  });
+  it('places Round One by seed, East on top: 1 / 4-5 / 2-7 / 3-6, then the West', () => {
+    const k = cupKnockout(rows(), link, opts());
+    expect(first(k).map((g) => g!.home!.seed)).toEqual([1, 4, 2, 3, 1, 4, 2, 3]);
+    expect(first(k).map((g) => g!.home!.name)).toEqual(['Nashville', 'Chicago', 'Miami', 'New England', 'Vancouver', 'San Jose', 'Dallas', 'St. Louis']);
+  });
+  it('puts each conference semifinal under the two series it follows', () => {
+    const r = rows();
+    r.push(fx('Quarter-finals', '2026-12-05', 'Columbus', null, null, 'New England'), fx('Quarter-finals', '2026-12-06', 'Charlotte', null, null, 'Cincinnati'));
+    const semis = cupKnockout(r, link, opts()).bracket!.rounds[1]!.games;
+    expect(semis.map(names)).toEqual(['Charlotte v Cincinnati', 'Columbus v New England', null, null]);
+    expect(semis[0]!.feeds).toEqual([1, 2]);
+  });
+  it('a series the source has not marked best of three still counts games (old behaviour without a format)', () => {
+    const k = cupKnockout(rows(), link);
+    expect(k.halves).toBeNull();
+    expect(k.bracket!.rounds.map((r) => r.label)).toEqual(['Round of 16', 'Quarter-finals', 'Semi-finals', 'Final']);
   });
 });

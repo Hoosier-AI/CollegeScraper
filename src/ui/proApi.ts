@@ -23,6 +23,8 @@ import { BROKEN_AT, advForLeaders, sourcesOff } from '../pro/sources.js';
 import { swr } from '../ops/swr.js';
 import { teamOfWeek } from '../pro/teamOfWeek.js';
 import { leagueBracket } from '../pro/bracketData.js';
+import { proPlayoffs } from '../pro/playoffs.js';
+import { formatOf } from '../pro/playoffFormats.js';
 import { proFlow } from '../match/flowQueries.js';
 import { proTableView } from '../standings/viewQueries.js';
 import { icsCalendar } from '../calendar/ics.js';
@@ -62,6 +64,13 @@ export function registerProApi(app: FastifyInstance): void {
     const s = season(req.query.season);
     const r = await memo(memoKey('league-bracket', [req.params.slug, s]), () => leagueBracket(getDb(), req.params.slug, s));
     return r ? reply.header('Cache-Control', 'public, max-age=300').send(r) : reply.code(404).send({ error: 'no bracket' });
+  });
+  // The US playoffs page (src/pro/playoffs.ts): calendar, seeded bracket, games, chances. league = mls | nwsl.
+  app.get<{ Querystring: Record<string, string> }>('/api/pro/playoffs', async (req, reply) => {
+    const key = String(req.query.league ?? 'mls');
+    if (!formatOf(key)) return reply.code(400).send({ error: 'league must be mls or nwsl' });
+    const r = await proPlayoffs(getDb(), key, season(req.query.season));
+    return r ? reply.header('Cache-Control', CACHE).send(r) : reply.code(404).send({ error: 'no playoffs' });
   });
   app.get<{ Params: { slug: string }; Querystring: Record<string, string> }>('/api/pro/teams/:slug', async (req, reply) => {
     if (!SLUG.test(req.params.slug)) return reply.code(400).send({ error: 'bad slug' });

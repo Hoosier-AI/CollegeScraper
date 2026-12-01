@@ -46,6 +46,7 @@ import './news.js';
 import './referees.js';
 import './collegeRatings.js';
 import './collegeSims.js';
+import './proPlayoffSims.js';
 // App alerts (push-send).
 import '../push/send.js';
 

@@ -61,6 +61,7 @@ const SearchPage = lazy(() => import('./pages/SearchPage'));
 const ProMatches = lazy(() => import('./pages/pro/ProMatches'));
 const ProLeagues = lazy(() => import('./pages/pro/ProLeagues'));
 const ProLeague = lazy(() => import('./pages/pro/ProLeague'));
+const ProPlayoffs = lazy(() => import('./pages/pro/ProPlayoffs'));
 const ProTeam = lazy(() => import('./pages/pro/ProTeam'));
 const ProTeams = lazy(() => import('./pages/pro/ProTeams'));
 const ProPlayer = lazy(() => import('./pages/pro/ProPlayer'));
@@ -163,6 +164,7 @@ const router = createBrowserRouter([
           { path: 'pro/matches/:slug', element: <ProMatch /> },
           { path: 'pro/leagues', element: <ProLeagues /> },
           { path: 'pro/leagues/:slug', element: <ProLeague /> },
+          { path: 'pro/playoffs', element: <ProPlayoffs /> },
           { path: 'pro/teams', element: <ProTeams /> },
           { path: 'pro/teams/:slug', element: <ProTeam /> },
           { path: 'pro/players/:slug', element: <ProPlayer /> },

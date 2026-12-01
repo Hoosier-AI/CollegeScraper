@@ -1,6 +1,7 @@
 // One pro match: the score (live minute, half-time, extra time, penalties), then tabs in the order every area uses.
 // Played: Summary (events), Lineups (both elevens on the pitch, lineups with ratings), Stats (team stats, shot map),
 // Head to head. Before kickoff: Preview, Head to head, Lineups (once announced).
+import { MatchPlayoffTag } from '../../components/PlayoffStrip';
 import { ShareButton } from '../../components/PageActions';
 import { StatCardButton } from '../../components/StatCardButton';
 import { Link, useLocation, useParams } from 'react-router-dom';
@@ -100,6 +101,7 @@ export default function ProMatch() {
       <Crumbs items={[{ label: m.league.name, to: proPath.league(m.league.slug) }, { label: `${m.home.name} vs ${m.away.name}` }]} />
       <h1 className="sr-only">{m.home.name} vs {m.away.name}, {m.league.name}</h1>
       <Scoreline m={m} />
+      <MatchPlayoffTag matchId={m.id} leagueId={m.league.id} />
       <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs text-chalk-400">
         <p>
         {d.advanced && d.advanced.xg[0] != null && <span className="mr-2 font-medium text-chalk-200 tnum" aria-label={`Expected goals ${d.advanced.xg[0]} to ${d.advanced.xg[1]}`}>xG {d.advanced.xg[0]!.toFixed(2)} – {(d.advanced.xg[1] ?? 0).toFixed(2)}.</span>}

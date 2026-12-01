@@ -1,7 +1,8 @@
 // The band at the top of Home while the tournaments are on (2026-12): the conference tournaments (how many decided,
 // finals today), Selection Monday, the NCAA tournament's round and today's games, the College Cup and its champion,
 // and the pro playoffs and cups in their knockout rounds. Reads the college calendar from /api/meta (useFilters)
-// and the pro knockouts from /api/pro/home. Nothing the rest of the year: tournaments are only sometimes.
+// and the pro knockouts from /api/pro/home; the MLS Cup Playoffs / NWSL playoffs from the calendar's `pro` part, to
+// /pro/playoffs. Nothing the rest of the year: tournaments are only sometimes.
 import { Link } from 'react-router-dom';
 import { Trophy } from 'lucide-react';
 import { useFilters } from '../../lib/filters';
@@ -11,6 +12,10 @@ import { todayEastern } from '../../lib/dates';
 import { TeamLogo } from '../../components/primitives';
 import type { CollegeCalendar } from '../../lib/season';
 import type { ProHome, ProKnockout } from './data';
+import { playoffLine, type PlayoffKey, type ProPlayoffCalendar } from '../../lib/playoffs';
+
+/** The US playoffs with their own page (/pro/playoffs) and the provider's league id of each. */
+const PLAYOFF_LEAGUE: Record<PlayoffKey, number> = { mls: 253, nwsl: 254 };
 
 function collegeLine(c: CollegeCalendar, gender: 'm' | 'w'): { title: string; body: string; to: string } | null {
   const g = gender === 'w' ? "Women's" : "Men's";
@@ -44,8 +49,12 @@ export function TournamentBand({ pro, gender }: { pro: ProHome | undefined; gend
   const { calendar } = useFilters();
   const c = calendar?.[gender];
   const college = c?.promote ? collegeLine(c, gender) : null;
-  const kos = (pro?.knockouts ?? []).filter((k) => k.league.gender === gender).slice(0, 3);
-  if (!college && !kos.length) return null;
+  // The MLS Cup Playoffs (men) or the NWSL playoffs (women) while on: their own line, to their own page.
+  const key: PlayoffKey = gender === 'w' ? 'nwsl' : 'mls';
+  const po: ProPlayoffCalendar | null = calendar?.pro?.[key]?.promote ? calendar.pro[key]! : null;
+  const poLogo = po ? (pro?.knockouts ?? []).find((k) => k.league.id === PLAYOFF_LEAGUE[key])?.league.logo ?? null : null;
+  const kos = (pro?.knockouts ?? []).filter((k) => k.league.gender === gender && !(po && k.league.id === PLAYOFF_LEAGUE[key])).slice(0, po ? 2 : 3);
+  if (!college && !po && !kos.length) return null;
   return (
     <section aria-label="Tournaments now" className="frame overflow-hidden" data-testid="tournament-band">
       <ul className="divide-y divide-field-800 sm:flex sm:divide-x sm:divide-y-0">
@@ -56,6 +65,17 @@ export function TournamentBand({ pro, gender }: { pro: ProHome | undefined; gend
               <span className="min-w-0">
                 <span className="block truncate text-sm font-semibold text-chalk-100">{college.title}</span>
                 <span className="block truncate text-xs text-chalk-400">{college.body}</span>
+              </span>
+            </Link>
+          </li>
+        )}
+        {po && (
+          <li className="min-w-0 flex-1">
+            <Link to={`/pro/playoffs${key === 'mls' ? '' : '?league=nwsl'}`} className="flex items-center gap-3 px-3.5 py-2.5 hover:bg-field-800" data-testid="playoffs-band">
+              {poLogo ? <TeamLogo src={poLogo} name={po.title} size={28} /> : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-pitch-400/15 text-pitch-300"><Trophy size={16} aria-hidden /></span>}
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-semibold text-chalk-100">{po.title}</span>
+                <span className="block truncate text-xs text-chalk-400">{po.games_today > 0 && <span className="font-semibold text-live">Today: </span>}{playoffLine(po, todayEastern())}</span>
               </span>
             </Link>
           </li>
