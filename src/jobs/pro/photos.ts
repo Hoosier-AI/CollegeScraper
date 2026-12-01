@@ -17,7 +17,7 @@ import { isMinor } from '../../pro/minor.js';
 import { judge } from '../../photos/quality.js';
 import { storeHeadshot } from '../../photos/store.js';
 import { HttpError } from '../../http/client.js';
-import { MLS_SITES, matchCard, parseMlsRoster, rosterUrl, squareUrl, type RosterCard } from '../../sources/clubs/mls.js';
+import { MLS_SITES, matchCard, parseMlsRoster, rosterUrl, squareUrl, trimCardFrame, type RosterCard } from '../../sources/clubs/mls.js';
 import { NWSL_SITES, parseNamedImages } from '../../sources/clubs/nwsl.js';
 
 interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
@@ -114,10 +114,11 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
       const card = matchCard(cards, { display_name: p.display_name, first_name: p.first_name, last_name: p.last_name, number: numberOf.get(p.id) ?? null });
       if (!card) { ctx.inc('club_no_card'); continue; }
       try {
-        const r = await f.getBytes(/^https?:\/\//.test(card.asset) ? card.asset : squareUrl(card.asset), { maxBytes: 12_000_000 });
-        const j = await judge(r.bytes, { allowLow: false });
+        const url = /^https?:\/\//.test(card.asset) ? card.asset : squareUrl(card.asset);
+        const bytes = await trimCardFrame(url, (await f.getBytes(url, { maxBytes: 12_000_000 })).bytes);
+        const j = await judge(bytes, { allowLow: false });
         if (j.ok) {
-          const stored = await storeHeadshot(db, 'pro', p.id, r.bytes);
+          const stored = await storeHeadshot(db, 'pro', p.id, bytes);
           Object.assign(patch, { photo: stored.url, photo_source: 'club', photo_px: stored.px });
           settled = true; ctx.inc('club_stored');
         } else ctx.inc(`club_${j.reason}`);

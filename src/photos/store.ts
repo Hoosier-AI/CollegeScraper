@@ -13,7 +13,7 @@ export interface Stored { url: string; url2x: string | null; px: number }
  *  skin-coloured rows is the head of a standing or seated person; its columns give the width. Null when nothing
  *  convincing is found (a crowd shot, a silhouette, odd lighting). Coordinates in source pixels. */
 export async function locateFace(buf: Buffer): Promise<{ cx: number; cy: number; size: number; w: number; h: number } | null> {
-  const img = sharp(buf, { limitInputPixels: 40_000_000 }).rotate();
+  const img = sharp(buf, { limitInputPixels: 40_000_000 }).rotate().flatten({ background: '#ffffff' });
   const meta = await img.metadata();
   const W = meta.width ?? 0, H = meta.height ?? 0;
   if (!W || !H) return null;
@@ -58,7 +58,7 @@ export async function locateFace(buf: Buffer): Promise<{ cx: number; cy: number;
  *  its upper part (the square's side is the smaller of the width and 60% of the height, placed by sharp's attention
  *  strategy) and a landscape is attention-cropped whole. Never enlarged. */
 export async function squareJpeg(buf: Buffer, side: number): Promise<{ jpeg: Buffer; px: number }> {
-  const img = sharp(buf, { limitInputPixels: 40_000_000 }).rotate();
+  const img = sharp(buf, { limitInputPixels: 40_000_000 }).rotate().flatten({ background: '#ffffff' });
   const meta = await img.metadata();
   const w = meta.width ?? 0, h = meta.height ?? 0;
   const short = Math.min(w, h);

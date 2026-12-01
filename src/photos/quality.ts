@@ -24,7 +24,8 @@ export const GOOD_SIDE = 400, MIN_SIDE = 120;
 /** Edge energy on a 256 px greyscale copy: the mean absolute Laplacian. A sharp portrait is well above 6, a
  *  blurred or flat image under 2. */
 export async function sharpness(buf: Buffer): Promise<number> {
-  const { data, info } = await sharp(buf, { limitInputPixels: PIXEL_LIMIT }).rotate().greyscale().resize(256, 256, { fit: 'inside' })
+  const { data, info } = await sharp(buf, { limitInputPixels: PIXEL_LIMIT })// A PNG's transparent parts are judged as white, not as their (often black) hidden colour.
+    .rotate().flatten({ background: '#ffffff' }).greyscale().resize(256, 256, { fit: 'inside' })
     .convolve({ width: 3, height: 3, kernel: [0, 1, 0, 1, -4, 1, 0, 1, 0] }).raw().toBuffer({ resolveWithObject: true });
   let sum = 0;
   for (let i = 0; i < data.length; i += 1) sum += data[i]!;

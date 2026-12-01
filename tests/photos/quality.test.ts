@@ -47,4 +47,17 @@ describe('headshot quality', () => {
     expect(commonsUrl('File:Dario Quist 2026.jpg')).toBe('https://commons.wikimedia.org/wiki/Special:FilePath/Dario_Quist_2026.jpg?width=1024');
     expect(commonsUrl('A b.png', 512)).toBe('https://commons.wikimedia.org/wiki/Special:FilePath/A_b.png?width=512');
   });
+
+  it('judges a transparent PNG by its picture, not its hidden colour', async () => {
+    // A detailed picture with an alpha channel (CF Montréal's player cards are 1080x1350 RGBA PNGs).
+    const w = 600, h = 750, raw = Buffer.alloc(w * h * 4);
+    for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+      const i = (y * w + x) * 4, v = ((x >> 3) + (y >> 3)) % 2 ? 230 : 30;
+      raw[i] = v; raw[i + 1] = v; raw[i + 2] = v; raw[i + 3] = x < 20 || x > w - 20 ? 0 : 255;
+    }
+    const png = await sharp(raw, { raw: { width: w, height: h, channels: 4 } }).png().toBuffer();
+    expect((await judge(png)).ok).toBe(true);
+    const { jpeg } = await squareJpeg(png, 512);
+    expect((await sharp(jpeg).metadata()).channels).toBe(3);
+  });
 });

@@ -27,7 +27,24 @@ const SQUARE = 't_editorial_squared_6_desktop_3x';
 /** The player's photo as a 1000 px square (the platform's own transform of the same asset). */
 export const squareUrl = (asset: string) => `https://images.mlssoccer.com/image/private/${SQUARE}/f_png/${asset}.png`;
 
-/** Every player card on a roster page: `alt="#7 - Name"` (most clubs) or `alt="Name | #7"` (the Red Bulls), with
+/** `&#xC1;lvaro` → `Álvaro`, `&amp;` → `&` (alt text arrives HTML-encoded). */
+const decodeEntities = (s: string) => s
+  .replace(/&#x([0-9a-f]+);/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+  .replace(/&#(\d+);/g, (_, d: string) => String.fromCodePoint(Number(d)))
+  .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
+
+/** A card's alt text in any of the clubs' forms: `#7 - Name`, `#7 Name`, `Name | #7`, `Name | 7`, `Name - #7`, or the bare name
+ *  (Philadelphia) when the photo sits in the club's own player folder (`mls-phi/...`), never a sponsor or crest. */
+export function parseAlt(alt: string, asset: string): RosterCard | null {
+  const lead = /^#(\d+)\s*(?:-\s*)?(.+)$/.exec(alt);
+  if (lead) return { name: lead[2]!.trim(), number: Number(lead[1]), asset };
+  const tail = /^(.+?)\s*[|-]\s*#?(\d+)$/.exec(alt);
+  if (tail) return { name: tail[1]!.trim(), number: Number(tail[2]), asset };
+  if (/^mls-[a-z]+\//.test(asset) && /^[\p{L}][\p{L}'’. -]{1,40}$/u.test(alt)) return { name: alt, number: null, asset };
+  return null;
+}
+
+/** Every player card on a roster page: `alt="#7 - Name"` or `alt="#7 Name"` (most clubs) or `alt="Name | #7"` (the Red Bulls), with
  *  the photo asset behind any of the platform's named transforms. */
 export function parseMlsRoster(html: string): RosterCard[] {
   const out: RosterCard[] = [];
@@ -38,16 +55,23 @@ export function parseMlsRoster(html: string): RosterCard[] {
     seen.add(m[1]!);
     out.push({ name: m[2]!.replace(/-/g, ' '), number: null, asset: m[1]! });
   }
-  const re = /<img[^>]*\balt="([^"]+)"[^>]*\b(?:data-src|src)="https:\/\/images\.mlssoccer\.com\/image\/private\/[^/"]+\/f_(?:png|auto|jpg|jpeg|webp)\/([a-z0-9-]+\/[a-z0-9]+)(?:\.[a-z]+)?"/gi;
+  // Chicago's flip cards: the front photo comes first (`src` then `alt`, the back's alt ends in " bio").
+  for (const m of html.matchAll(/<img\s+src="(https:\/\/images\.mlssoccer\.com\/image\/upload\/v\d+\/assets\/[a-z]+\/[^"]+\.(?:jpg|jpeg|png))"\s+alt="([^"]+)"/gi)) {
+    const name = decodeEntities(m[2]!).replace(/\s+/g, ' ').trim();
+    if (seen.has(m[1]!) || / bio$/i.test(name) || !/^[\p{L}][\p{L}'’. -]{1,40}$/u.test(name)) continue;
+    seen.add(m[1]!);
+    out.push({ name, number: null, asset: m[1]! });
+  }
+  // The asset may carry a version segment (`/f_png/v1774547100/mls-tor/<id>.png`).
+  const re = /<img[^>]*\balt="([^"]+)"[^>]*\b(?:data-src|src)="https:\/\/images\.mlssoccer\.com\/image\/private\/[^/"]+\/f_(?:png|auto|jpg|jpeg|webp)\/(?:v\d+\/)?([a-z0-9-]+\/[a-z0-9]+)(?:\.[a-z]+)?"/gi;
   for (const m of html.matchAll(re)) {
-    const alt = m[1]!.replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+    const alt = decodeEntities(m[1]!).replace(/\s+/g, ' ').trim();
     const asset = m[2]!;
-    const a = /^#(\d+)\s*-\s*(.+)$/.exec(alt) ?? (() => { const b = /^(.+?)\s*\|\s*#(\d+)$/.exec(alt); return b ? [b[0], b[2], b[1]] : null; })();
-    if (!a || seen.has(asset)) continue;
-    const name = String(a[2]).trim();
-    if (!name) continue;
+    if (seen.has(asset)) continue;
+    const card = parseAlt(alt, asset);
+    if (!card) continue;
     seen.add(asset);
-    out.push({ name, number: Number(a[1]), asset });
+    out.push(card);
   }
   return out;
 }
@@ -65,4 +89,16 @@ export function matchCard(cards: RosterCard[], player: { display_name: string; f
   const byLast = cards.filter((c) => nameKey(c.name).split(' ').slice(-1)[0] === last || nameKey(c.name).endsWith(` ${last}`));
   if (player.number != null) { const n = byLast.find((c) => c.number === player.number); if (n) return n; }
   return byLast.length === 1 ? byLast[0]! : null;
+}
+
+/** CF Montréal's player cards carry a printed frame (about 3% of each side, a little more at the top): cut it
+ *  before the face crop so the headshot is the photo alone. Other images pass through unchanged. */
+export async function trimCardFrame(url: string, bytes: Buffer): Promise<Buffer> {
+  if (!/\/Players_Cards\//.test(url)) return bytes;
+  const sharp = (await import('sharp')).default;
+  const img = sharp(bytes, { limitInputPixels: 40_000_000 });
+  const { width: w = 0, height: h = 0 } = await img.metadata();
+  if (!w || !h) return bytes;
+  const left = Math.round(w * 0.035), top = Math.round(h * 0.03);
+  return img.extract({ left, top, width: w - 2 * left, height: h - top - Math.round(h * 0.02) }).png().toBuffer();
 }
