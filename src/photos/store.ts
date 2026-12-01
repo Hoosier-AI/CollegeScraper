@@ -63,8 +63,10 @@ export async function squareJpeg(buf: Buffer, side: number): Promise<{ jpeg: Buf
   const w = meta.width ?? 0, h = meta.height ?? 0;
   const short = Math.min(w, h);
   const face = await locateFace(buf).catch(() => null);
-  if (face) {
-    const square = Math.round(Math.min(short, Math.max(300, face.size * 4.5)));
+  // A "face" under a tenth of the short side is a patch of skin somewhere else (a hand, a crowd): the plain crop is
+  // safer. And the square never zooms past half the short side, so a studio portrait keeps its shoulders.
+  if (face && face.size >= short * 0.1) {
+    const square = Math.round(Math.min(short, Math.max(300, short * 0.5, face.size * 4.5)));
     const left = Math.round(Math.min(Math.max(0, face.cx - square / 2), w - square));
     const top = Math.round(Math.min(Math.max(0, face.cy - square * 0.42), h - square));
     const px = Math.min(side, square);

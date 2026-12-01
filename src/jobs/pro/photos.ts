@@ -1,7 +1,6 @@
-// pro-photos (2026-12): a real headshot for every pro player we show, in the order Evan set: the club's own photo
-// where a club publishes one on a site we may crawl (none of the US leagues' clubs today: MLS, NWSL and MLS Next
-// Pro club sites run on the leagues' platforms, which we do not crawl; USL clubs' sites are their own but have no
-// one roster template), then Wikidata's portrait (P18, a Wikimedia Commons file; no credit line by policy, 2026-11-16),
+// pro-photos (2026-12): a real headshot for every pro player we show, in the order Evan set: the club's own roster
+// photo first (MLS club sites, src/sources/clubs/mls.ts; Evan allowed reading club pages on 2026-11-30; the league
+// sites themselves stay off limits), then Wikidata's portrait (P18, a Wikimedia Commons file; no credit line by policy, 2026-11-16),
 // then the provider's 150 px photo when it is a real face. The provider's grey silhouette (one file for every player
 // without a photo) is cleared, so the site and Plaibook draw initials instead of a grey ghost.
 //
@@ -18,8 +17,10 @@ import { isMinor } from '../../pro/minor.js';
 import { judge } from '../../photos/quality.js';
 import { storeHeadshot } from '../../photos/store.js';
 import { HttpError } from '../../http/client.js';
+import { MLS_SITES, matchCard, parseMlsRoster, rosterUrl, squareUrl, type RosterCard } from '../../sources/clubs/mls.js';
+import { NWSL_SITES, parseNamedImages } from '../../sources/clubs/nwsl.js';
 
-interface PlayerRow { id: number; display_name: string; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
+interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
 
 /** Commons file name → the file at `width` px (Special:FilePath redirects to upload.wikimedia.org). */
 export const commonsUrl = (file: string, width = 1024) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file.replace(/^File:/i, '').replace(/ /g, '_'))}?width=${width}`;
@@ -50,6 +51,7 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
   const now = new Date().toISOString();
 
   // The players: one (`player`), one league's squads (`league`), or every US-scene league's current squads.
+  const teamsOf = new Map<number, number[]>(), numberOf = new Map<number, number>();
   let ids: number[];
   if (ctx.params.player) ids = [Number(ctx.params.player)];
   else {
@@ -60,12 +62,13 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
       const rows = await selectAll<{ team_id: number }>(db, 'pro_standings', 'team_id', (q) => q.eq('league_id', l.id).eq('season', l.current_season!));
       for (const r of rows) teamIds.add(r.team_id);
     }
-    const squads = teamIds.size ? await selectIn<{ player_id: number }>(db, 'pro_squads', 'player_id', 'team_id', [...teamIds]) : [];
+    const squads = teamIds.size ? await selectIn<{ player_id: number; team_id: number; number: number | null }>(db, 'pro_squads', 'player_id,team_id,number', 'team_id', [...teamIds]) : [];
+    for (const s of squads) { teamsOf.set(s.player_id, [...(teamsOf.get(s.player_id) ?? []), s.team_id]); if (s.number != null) numberOf.set(s.player_id, s.number); }
     ids = [...new Set(squads.map((s) => s.player_id))];
   }
   ctx.inc('candidates', ids.length);
   if (!ids.length) return;
-  const players = (await selectIn<PlayerRow>(db, 'pro_players', 'id,display_name,photo,photo_provider,photo_source,photo_px,photo_checked_at,photo_blocked,wikidata_qid,birth_date', 'id', ids))
+  const players = (await selectIn<PlayerRow>(db, 'pro_players', 'id,display_name,first_name,last_name,photo,photo_provider,photo_source,photo_px,photo_checked_at,photo_blocked,wikidata_qid,birth_date', 'id', ids))
     .filter((p) => !p.photo_blocked)
     .filter((p) => ctx.params.force || !p.photo_checked_at || Date.now() - Date.parse(p.photo_checked_at) > recheckMs)
     // Never checked first, then the oldest check; a player with no photo at all before one with the provider's.
@@ -79,13 +82,50 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
   const portraits = await portraitFiles(f, [...new Set(todo.map((p) => p.wikidata_qid).filter((q): q is string => !!q))]);
   ctx.inc('wikidata_portraits', portraits.size);
 
+  // The club roster pages, one read per club per run.
+  const rosters = new Map<number, RosterCard[] | null>();
+  const rosterFor = async (teamId: number): Promise<RosterCard[] | null> => {
+    if (rosters.has(teamId)) return rosters.get(teamId)!;
+    const host = MLS_SITES[teamId], page = NWSL_SITES[teamId];
+    let cards: RosterCard[] | null = null;
+    if (host || page) {
+      try {
+        // An MLS card's `asset` is the platform's image id; an NWSL one carries the file's address instead.
+        cards = host ? parseMlsRoster((await f.get(rosterUrl(host), { noStore: true })).text)
+          : parseNamedImages((await f.get(page!, { noStore: true })).text, page!).map((i) => ({ name: i.name, number: null, asset: i.url }));
+        ctx.inc('club_rosters'); ctx.inc('club_cards', cards.length);
+      } catch { ctx.inc('club_roster_errors'); }
+    }
+    rosters.set(teamId, cards);
+    return cards;
+  };
+  // A player's teams when the run is one player: the squads that list them.
+  if (ctx.params.player) for (const s of await selectAll<{ player_id: number; team_id: number; number: number | null }>(db, 'pro_squads', 'player_id,team_id,number', (q) => q.eq('player_id', Number(ctx.params.player)))) { teamsOf.set(s.player_id, [s.team_id]); if (s.number != null) numberOf.set(s.player_id, s.number); }
+
   for (const p of todo) {
     if (await ctx.cancelled()) return;
     const patch: Record<string, unknown> = { photo_checked_at: now };
     let settled = false;
+    // 0. The club's own roster photo (MLS club sites), cropped around the face and stored like a Commons one.
+    for (const teamId of teamsOf.get(p.id) ?? []) {
+      if (settled) break;
+      const cards = await rosterFor(teamId);
+      if (!cards) continue;
+      const card = matchCard(cards, { display_name: p.display_name, first_name: p.first_name, last_name: p.last_name, number: numberOf.get(p.id) ?? null });
+      if (!card) { ctx.inc('club_no_card'); continue; }
+      try {
+        const r = await f.getBytes(/^https?:\/\//.test(card.asset) ? card.asset : squareUrl(card.asset), { maxBytes: 12_000_000 });
+        const j = await judge(r.bytes, { allowLow: false });
+        if (j.ok) {
+          const stored = await storeHeadshot(db, 'pro', p.id, r.bytes);
+          Object.assign(patch, { photo: stored.url, photo_source: 'club', photo_px: stored.px });
+          settled = true; ctx.inc('club_stored');
+        } else ctx.inc(`club_${j.reason}`);
+      } catch (err) { ctx.inc(err instanceof HttpError && err.status === 404 ? 'club_missing' : 'club_error'); }
+    }
     // 1. Wikidata's portrait, stored in our bucket at 512 px (and 1024 px) when it is a good headshot.
     const file = p.wikidata_qid ? portraits.get(p.wikidata_qid) : undefined;
-    if (file) {
+    if (file && !settled && p.photo_source !== 'club') {
       try {
         const r = await f.getBytes(commonsUrl(file), { documentedApi: true, maxBytes: 12_000_000 });
         const j = await judge(r.bytes, { allowLow: false });
