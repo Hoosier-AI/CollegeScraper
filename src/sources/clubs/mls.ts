@@ -5,7 +5,7 @@
 // their roster through the league's stats widget instead (no cards in the HTML): those are not read. Pure parser;
 // tests/photos/mlsRoster.test.ts.
 
-/** Roster page per provider team id (pro_teams.id). Clubs whose roster is a widget (Sounders, Minnesota, RSL, San
+/** Roster page per provider team id (pro_teams.id), on the club's own site. Clubs whose roster is a widget (Sounders, Minnesota, RSL, San
  *  Diego, San Jose, Whitecaps, New England, Sporting KC) are left out on purpose; CF Montréal's page carries no cards
  *  either (2026-12-01). Inter Miami and the Red Bulls list theirs under /club/roster. */
 export const MLS_SITES: Record<number, string> = {
@@ -17,8 +17,19 @@ export const MLS_SITES: Record<number, string> = {
   9568: 'https://www.intermiamicf.com/club/roster', 1602: 'https://www.newyorkredbulls.com/club/roster',
   // CF Montréal: no cards, but its own "player card" images named by surname (assets/mtl/Players_Cards/<Surname>_00_<id>.png, the front).
   1614: 'https://www.cfmontreal.com/club/joueurs',
+  // MLS Next Pro sides whose roster is a section of the parent club's own site (2026-12-07). Left out: the sections
+  // that render the league's roster widget (no cards: Red Bulls II, Real Monarchs, Orlando City B, Chicago Fire II,
+  // Inter Miami II, North Texas, LAFC2, Houston, NYCFC II, Crew 2, St. Louis 2, Tacoma, Toronto II, New England II,
+  // Ventura County) and Earthquakes II, whose roster link goes to the league's site.
+  3986: 'https://www.atlutd.com/2/roster/', 3988: 'https://www.philadelphiaunion.com/unionii/roster/', 4011: 'https://www.timbers.com/t2/roster/index',
+  4019: 'https://www.sportingkc.com/skcii/roster/{year}/index', 4028: 'https://www.whitecapsfc.com/wfc2/roster/', 4102: 'https://www.coloradorapids.com/rapids2/roster/',
+  18812: 'https://www.fccincinnati.com/fccincinnati2/roster/', 18814: 'https://www.mnufc.com/mnufc2/roster/players/', 21138: 'https://www.austinfc.com/austinfcii/roster/',
+  21139: 'https://www.charlottefootballclub.com/clfc/roster/',
+  // NWSL sides that share an MLS club's site and its card layout.
+  2998: 'https://www.houstondynamofc.com/houstondash/roster/', 3000: 'https://www.orlandocitysc.com/pride/roster/', 3004: 'https://www.rsl.com/utahroyals/roster/',
 };
-export const rosterUrl = (site: string) => site;
+/** The page to read: `{year}` (a roster page per season) is this calendar year. */
+export const rosterUrl = (site: string, now = new Date()) => site.replace('{year}', String(now.getUTCFullYear()));
 
 /** `asset` is the platform's image id (squareUrl makes the address), or a whole address for a card that is its own file. */
 export interface RosterCard { name: string; number: number | null; asset: string }

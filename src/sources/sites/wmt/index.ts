@@ -15,6 +15,7 @@ import { decodeNuxtData } from '../sidearm/devalue.js';
 import { isNotFound, isPastSeason } from '../sidearm/common.js';
 import { cleanName } from '../../../normalize/names.js';
 import { int } from '../../../normalize/num.js';
+import { HEADSHOT_SIDE } from '../../../normalize/headshots.js';
 
 /** Sport path candidates: WMT tenants use either the short or the long spelling. */
 export function wmtSportSlugs(gender: Gender): string[] {
@@ -54,14 +55,16 @@ export function findWmtStaff(root: unknown): Record<string, unknown>[] {
   return [];
 }
 
-/** A WMT photo object: `url` is the full-size imgproxy render; `srcset` lists smaller renders ("… 480w, … 768w"). */
+/** A WMT photo object: `url` is the full-size imgproxy render; `srcset` lists smaller renders ("… 480w, … 768w").
+ *  The smallest render at least HEADSHOT_SIDE wide (768 on the sites seen), else the largest, else the full size:
+ *  big enough for a player page and a deck, without pulling a 4K original for every avatar. */
 function photoUrl(v: unknown): string | null {
   if (!isObj(v)) return null;
   const srcset = str(v.srcset);
   if (srcset) {
     const candidates = srcset.split(',').map((e) => e.trim().split(/\s+/)).filter((e) => e[0]).map((e) => ({ url: e[0]!, w: parseInt(e[1] ?? '', 10) || Infinity }));
-    const smallest = candidates.filter((c) => c.w >= 240).sort((a, b) => a.w - b.w)[0] ?? candidates.sort((a, b) => a.w - b.w)[0];
-    if (smallest) return smallest.url;
+    const pick = candidates.filter((c) => c.w >= HEADSHOT_SIDE).sort((a, b) => a.w - b.w)[0] ?? candidates.sort((a, b) => b.w - a.w)[0];
+    if (pick) return pick.url;
   }
   return str(v.url);
 }

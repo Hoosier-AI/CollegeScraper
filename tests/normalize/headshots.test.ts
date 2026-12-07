@@ -19,6 +19,27 @@ describe('cleanHeadshotUrl', () => {
   });
 });
 
+import { largerHeadshotUrl } from '../../src/normalize/headshots.js';
+describe('largerHeadshotUrl', () => {
+  it('asks Sidearm for the photo at 600 px instead of the roster thumbnail', () => {
+    expect(largerHeadshotUrl('https://ucsbgauchos.com/images/2026/8/7/6_Kalle-Rahbek.jpg?width=80&quality=90')).toBe('https://ucsbgauchos.com/images/2026/8/7/6_Kalle-Rahbek.jpg?width=600&quality=90');
+    expect(largerHeadshotUrl('https://d2vhz6gv4pigvw.cloudfront.net/images/2026/7/31/Samir_Djeha.jpg?width=80&quality=90')).toBe('https://d2vhz6gv4pigvw.cloudfront.net/images/2026/7/31/Samir_Djeha.jpg?width=600&quality=90');
+    // A crop keeps its shape and its source address.
+    const crop = largerHeadshotUrl('https://images.sidearmdev.com/crop?url=https%3A%2F%2Fdxbhsrqyrr690.cloudfront.net%2Fsidearm.nextgen.sites%2Fsoonersports.com%2Fimages%2F2026%2F7%2F18%2FA.jpg&width=100&height=100&type=webp');
+    const u = new URL(crop);
+    expect([u.searchParams.get('width'), u.searchParams.get('height'), u.searchParams.get('type')]).toEqual(['600', '600', 'webp']);
+    expect(u.searchParams.get('url')).toBe('https://dxbhsrqyrr690.cloudfront.net/sidearm.nextgen.sites/soonersports.com/images/2026/7/18/A.jpg');
+    expect(new URL(largerHeadshotUrl('https://images.sidearmdev.com/resize?url=x&width=120&height=180')).searchParams.get('height')).toBe('900');
+  });
+  it('leaves full-size files, big renders and other hosts alone', () => {
+    for (const u of ['https://gocreighton.com/images/2026/8/12/Tavares.jpg', 'https://x.com/images/2026/1/1/a.jpg?width=1000&quality=90',
+      'https://uclabruins.com/imgproxy/abc/rs:fit:480:0:0:0/q:80/aHR0.jpg', 'https://cdn.example/roe.png?width=80']) expect(largerHeadshotUrl(u)).toBe(u);
+  });
+  it('is applied when a headshot is cleaned', () => {
+    expect(cleanHeadshotUrl('https://goyotes.com/images/2026/7/22/Riley_Reed.jpg?width=80&quality=90')).toBe('https://goyotes.com/images/2026/7/22/Riley_Reed.jpg?width=600&quality=90');
+  });
+});
+
 describe('hotlinkable', () => {
   it('refuses every PrestoSports shape and placeholders', () => {
     expect(hotlinkable('https://umbcretrievers.com/images/2026/7/20/Besserhead2.png?width=80')).toBe(true);

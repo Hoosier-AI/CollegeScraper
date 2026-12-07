@@ -1,5 +1,6 @@
 // pro-photos (2026-12): a real headshot for every pro player we show, in the order Evan set: the club's own roster
-// photo first (MLS club sites, src/sources/clubs/mls.ts; Evan allowed reading club pages on 2026-11-30; the league
+// photo first (club sites: MLS and their Next Pro and NWSL sections in src/sources/clubs/mls.ts, NWSL in nwsl.ts,
+// USL Championship, League One and Super League in usl.ts; Evan allowed reading club pages on 2026-11-30; the league
 // sites themselves stay off limits), then Wikidata's portrait (P18, a Wikimedia Commons file; no credit line by policy, 2026-11-16),
 // then the provider's 150 px photo when it is a real face. The provider's grey silhouette (one file for every player
 // without a photo) is cleared, so the site and Plaibook draw initials instead of a grey ghost.
@@ -8,7 +9,9 @@
 // least recently checked first, `limit` a run (nightly; 1,200 takes about four hours at a request a second per host,
 // so the US scene's 6,200 players are covered in a week and re-checked monthly). Minors (under 18 by the provider's birth date) are never
 // looked up: they keep what the provider gives and the site's own minor rule. `photo_blocked` rows are left alone.
-// params: { limit?: number (1200), league?: number, player?: number, force?: boolean, recheck_days?: number (30) }
+// params: { limit?: number (1200), league?: number, player?: number, force?: boolean, recheck_days?: number (30),
+//   club_pages?: boolean (also every player without a club photo on a club whose roster page we read, however recently
+//   checked: the one-off run after a club page is added) }
 import { registerJob, type JobContext } from '../runner.js';
 import { makeFetcher } from '../fetcher.js';
 import { selectAll, selectIn } from '../../db/client.js';
@@ -19,6 +22,7 @@ import { storeHeadshot } from '../../photos/store.js';
 import { HttpError } from '../../http/client.js';
 import { MLS_SITES, matchCard, parseMlsRoster, rosterUrl, squareUrl, trimCardFrame, type RosterCard } from '../../sources/clubs/mls.js';
 import { NWSL_SITES, parseNamedImages } from '../../sources/clubs/nwsl.js';
+import { NAMED_SITES, USL_SITES, parseSportsEngineRoster } from '../../sources/clubs/usl.js';
 
 interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
 
@@ -42,6 +46,9 @@ async function portraitFiles(f: ReturnType<typeof makeFetcher>, qids: string[]):
   }
   return out;
 }
+
+/** A club whose own roster page we read for photos. */
+export const hasClubPage = (teamId: number): boolean => !!(MLS_SITES[teamId] || NWSL_SITES[teamId] || NAMED_SITES[teamId] || USL_SITES[teamId]);
 
 export async function proPhotos(ctx: JobContext): Promise<void> {
   const db = ctx.db;
@@ -70,7 +77,8 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
   if (!ids.length) return;
   const players = (await selectIn<PlayerRow>(db, 'pro_players', 'id,display_name,first_name,last_name,photo,photo_provider,photo_source,photo_px,photo_checked_at,photo_blocked,wikidata_qid,birth_date', 'id', ids))
     .filter((p) => !p.photo_blocked)
-    .filter((p) => ctx.params.force || !p.photo_checked_at || Date.now() - Date.parse(p.photo_checked_at) > recheckMs)
+    .filter((p) => ctx.params.force || !p.photo_checked_at || Date.now() - Date.parse(p.photo_checked_at) > recheckMs
+      || (!!ctx.params.club_pages && p.photo_source !== 'club' && (teamsOf.get(p.id) ?? []).some(hasClubPage)))
     // Never checked first, then the oldest check; a player with no photo at all before one with the provider's.
     .sort((a, b) => (a.photo_checked_at ?? '').localeCompare(b.photo_checked_at ?? '') || Number(!!a.photo) - Number(!!b.photo))
     .slice(0, limit);
@@ -86,13 +94,15 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
   const rosters = new Map<number, RosterCard[] | null>();
   const rosterFor = async (teamId: number): Promise<RosterCard[] | null> => {
     if (rosters.has(teamId)) return rosters.get(teamId)!;
-    const host = MLS_SITES[teamId], page = NWSL_SITES[teamId];
+    const host = MLS_SITES[teamId], page = NWSL_SITES[teamId] ?? NAMED_SITES[teamId], usl = USL_SITES[teamId];
     let cards: RosterCard[] | null = null;
-    if (host || page) {
+    if (host || page || usl) {
       try {
-        // An MLS card's `asset` is the platform's image id; an NWSL one carries the file's address instead.
+        // An MLS card's `asset` is the platform's image id; a named-image or USL one carries the file's address instead.
+        const named = (imgs: { name: string; url: string }[]) => imgs.map((i) => ({ name: i.name, number: null, asset: i.url }));
         cards = host ? parseMlsRoster((await f.get(rosterUrl(host), { noStore: true })).text)
-          : parseNamedImages((await f.get(page!, { noStore: true })).text, page!).map((i) => ({ name: i.name, number: null, asset: i.url }));
+          : usl ? named(parseSportsEngineRoster((await f.get(usl, { noStore: true })).text, usl))
+          : named(parseNamedImages((await f.get(page!, { noStore: true })).text, page!));
         ctx.inc('club_rosters'); ctx.inc('club_cards', cards.length);
       } catch { ctx.inc('club_roster_errors'); }
     }
@@ -106,7 +116,7 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
     if (await ctx.cancelled()) return;
     const patch: Record<string, unknown> = { photo_checked_at: now };
     let settled = false;
-    // 0. The club's own roster photo (MLS club sites), cropped around the face and stored like a Commons one.
+    // 0. The club's own roster photo, cropped around the face and stored like a Commons one.
     for (const teamId of teamsOf.get(p.id) ?? []) {
       if (settled) break;
       const cards = await rosterFor(teamId);

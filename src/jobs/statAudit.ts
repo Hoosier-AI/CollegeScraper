@@ -1,6 +1,7 @@
 import { typicalDates } from '../college/calendar.js';
 import { isUsScene } from '../sources/apiFootball/leagues.js';
 import { isMinor } from '../pro/minor.js';
+import { hotlinkable } from '../normalize/headshots.js';
 // stat-audit: how well our numbers agree with independent references, every day, kept in stat_audit_runs (the console
 // Quality tab shows the latest and the trend; the hub is told when a rate drops below its target).
 //   College players: each NCAA.com individual leaderboard (goals, assists, points, saves, shutouts, game-winning goals,
@@ -116,8 +117,9 @@ async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
   const lines = await selectAll<any>(db, 'college_player_seasons', 'program_id,headshot_url,college_players(photo_url)', (q) => q.eq('season', season).order('id'));
   const d1 = new Set(ps.map((r) => r.program_id));
   const shown = lines.filter((l) => d1.has(l.program_id));
-  const withPhoto = shown.filter((l) => l.headshot_url || l.college_players?.photo_url);
-  if (shown.length) out.push({ area: 'college', check_key: 'photo:college', label: 'Headshots: D1 players this season with a photo', target: 0.85, compared: shown.length, agree: withPhoto.length, rate: Math.round((withPhoto.length / shown.length) * 1000) / 1000, worst: [] });
+  // A photo counts only when the site can show it: PrestoSports files refuse hotlinks, so they are not photos we have.
+  const withPhoto = shown.filter((l) => hotlinkable(l.headshot_url) || hotlinkable(l.college_players?.photo_url));
+  if (shown.length) out.push({ area: 'college', check_key: 'photo:college', label: 'Headshots: D1 players this season with a photo we can show', target: 0.85, compared: shown.length, agree: withPhoto.length, rate: Math.round((withPhoto.length / shown.length) * 1000) / 1000, worst: [] });
   // Pro: the US scene's current squads: a photo that is a face (the silhouette is cleared by pro-photos) and has
   // been checked. Minors are left out (they show initials by rule).
   const leagues = (await selectAll<any>(db, 'pro_leagues', 'id,country,current_season', (q) => q.eq('enabled', true).eq('scope', 'club').not('current_season', 'is', null))).filter((l) => isUsScene(l.id, l.country));
