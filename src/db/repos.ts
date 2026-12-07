@@ -348,6 +348,18 @@ export async function writeBoxScore(db: Db, w: BoxScoreWrite): Promise<BoxScoreW
   }
   if (teamRows.length) await upsertChunked(db, 'college_game_team_stats', teamRows, { onConflict: 'game_id,program_id,source' });
   if (byKey.size) await upsertChunked(db, 'college_game_player_stats', [...byKey.values()], { onConflict: 'game_id,program_id,source,source_key' });
+  // Lines this source wrote before that the box score no longer has go: a game first given the wrong box score kept
+  // that game's players beside the right ones after the refetch (Salisbury 5-0 Regent, 2026-10-24: 15 women's lines
+  // on the men's game). Only for a final write with both teams known, so a partial read never thins a good set.
+  if (!w.provisional && byKey.size && w.homeProgramId && w.awayProgramId) {
+    const existing = await selectAll<{ program_id: string; source_key: string }>(db, 'college_game_player_stats', 'program_id,source_key', (q) => q.eq('game_id', gameId).eq('source', source));
+    const stale = existing.filter((r) => !byKey.has(`${r.program_id}|${r.source_key}`));
+    for (const pid of new Set(stale.map((r) => r.program_id))) {
+      const keys = stale.filter((r) => r.program_id === pid).map((r) => r.source_key);
+      for (let i = 0; i < keys.length; i += 100) await db.from('college_game_player_stats').delete().eq('game_id', gameId).eq('source', source).eq('program_id', pid).in('source_key', keys.slice(i, i + 100));
+    }
+    if (stale.length) problems.push(`${stale.length} stale player lines removed`);
+  }
 
   // events: replace the set for this game+source
   const nameIndex = new Map<string, string>(); // "programId|nameKey" → player_season_id

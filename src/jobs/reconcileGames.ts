@@ -2,6 +2,7 @@
 import { registerJob, type JobContext } from './runner.js';
 import { selectAll, kvSet } from '../db/client.js';
 import { updateGame, listProgramSeasons, isOthersFixture, relinkGamePlayers } from '../db/repos.js';
+import { nameKey } from '../normalize/names.js';
 import { currentSeason, eastern } from './seasons.js';
 import { isExhibitionName } from '../normalize/aliasIndex.js';
 import { classifySeason } from './classifyPostseason.js';
@@ -44,6 +45,7 @@ export async function reconcileGames(ctx: JobContext): Promise<void> {
   }
   await repairFixtures(ctx, season);
   await repairOrientation(ctx, season, ctx.params.all ? {} : { sinceDays: 3 });
+  await repairLineSides(ctx, season, ctx.params.all ? {} : { sinceDays: 3 });
   await mergeDuplicateGames(ctx, season);
   let games = await selectAll<G>(db, 'college_games', 'id,status,home_program_id,away_program_id,home_score,away_score,source_of_truth,site_fetched_at,ncaa_fetched_at,conference_game,postseason,tournament,ncaa_contest_id',
     (q) => { q = q.eq('season', season).eq('status', 'final'); return ctx.params.all ? q : q.or(`source_of_truth.is.null,site_fetched_at.gte.${new Date(Date.now() - 3 * 86400000).toISOString()},ncaa_fetched_at.gte.${new Date(Date.now() - 3 * 86400000).toISOString()}`); });
@@ -317,6 +319,121 @@ async function repairWrongSide(ctx: JobContext, season: number,
   ctx.inc('wrong_side_fixed');
   const rl = await relinkGamePlayers(db, g.id, season);
   ctx.inc('wrong_side_players_relinked', rl.relinked); ctx.inc('wrong_side_players_created', rl.created); ctx.inc('wrong_side_bogus_players_removed', rl.removed);
+}
+
+/**
+ * Which of the game's programs each side of a stored box score is: 'straight' when the raw home side is our home
+ * program, 'crossed' when it is our away one, by how many of each side's players are on each real roster. At least
+ * 4 players must be explained and one way must lead by 3; a box score no roster explains (another game's) is
+ * 'unexplained'.
+ */
+export function rawSidesWay(home: Set<string>, away: Set<string>, homeRoster: Set<string>, awayRoster: Set<string>): 'straight' | 'crossed' | 'unclear' | 'unexplained' {
+  const hits = (side: Set<string>, roster: Set<string>) => [...side].filter((k) => roster.has(k)).length;
+  const straight = hits(home, homeRoster) + hits(away, awayRoster), crossed = hits(home, awayRoster) + hits(away, homeRoster);
+  if (Math.max(straight, crossed) < 4) return 'unexplained';
+  if (Math.abs(straight - crossed) < 3) return 'unclear';
+  return straight > crossed ? 'straight' : 'crossed';
+}
+
+/**
+ * Player lines filed under the wrong team. The stored box score (college_game_raw) still lists each team's players
+ * apart, so it settles which side a line belongs to: each raw side is tied to one of the game's programs by how many
+ * of its players are on that program's roster, and a line on the other program moves across, then the lines are
+ * matched to the rosters again. 2026: 183 game sides, about 3,250 lines, three shapes: NCAA.com lines stored the other
+ * way round (Rockhurst 3-1 Fort Hays St., each team's NCAA lines on the other), and a school page's two teams all
+ * stored under one (Caldwell at Saint Michael's: 45 lines on Saint Michael's). A raw side no roster explains (the wrong
+ * game's box score) is left alone and counted.
+ */
+export async function repairLineSides(ctx: JobContext, season: number, o: { sinceDays?: number; gameIds?: string[] } = {}): Promise<void> {
+  const db = ctx.db;
+  type Raw = { game_id: string; source: string; hp: { firstName?: string; lastName?: string }[] | null; ap: { firstName?: string; lastName?: string }[] | null };
+  const COLS = 'game_id,source,hp:payload->home->players,ap:payload->away->players';
+  const raw: Raw[] = [];
+  if (o.gameIds) {
+    for (let i = 0; i < o.gameIds.length; i += 50) raw.push(...await selectAll<Raw>(db, 'college_game_raw', COLS, (q) => q.in('game_id', o.gameIds!.slice(i, i + 50))));
+  } else {
+    const since = new Date(Date.now() - (o.sinceDays ?? 3) * 86400_000).toISOString();
+    raw.push(...await selectAll<Raw>(db, 'college_game_raw', COLS, (q) => q.gte('fetched_at', since)));
+  }
+  const byGame = new Map<string, Raw[]>();
+  for (const r of raw) if (r.hp?.length && r.ap?.length) byGame.set(r.game_id, [...(byGame.get(r.game_id) ?? []), r]);
+  // Box-score-only identities are made from lines, so they would vouch for the wrong side: count real roster rows only.
+  const realRoster = async (pid: string) => {
+    const rows = await selectAll<{ source: string; college_players: { name_key: string } }>(db, 'college_player_seasons', 'source,college_players!inner(name_key)', (q) => q.eq('program_id', pid).eq('season', season).neq('source', 'boxscore_only'));
+    return new Set(rows.map((r) => r.college_players.name_key));
+  };
+  const real = new Map<string, Set<string>>();
+  const realOf = async (pid: string) => { if (!real.has(pid)) real.set(pid, await realRoster(pid)); return real.get(pid)!; };
+  const keyOf = (p: { firstName?: string; lastName?: string }) => nameKey(p.firstName ?? '', p.lastName ?? '');
+  const scope = o.gameIds ? o.gameIds : [...byGame.keys()];
+  for (const gameId of scope) {
+    const sources = byGame.get(gameId) ?? [];
+    const { data: g } = await db.from('college_games').select('id,home_program_id,away_program_id').eq('id', gameId).maybeSingle();
+    if (!g?.home_program_id || !g?.away_program_id) continue;
+    const P = [g.home_program_id as string, g.away_program_id as string];
+    const [r0, r1] = [await realOf(P[0]!), await realOf(P[1]!)];
+    let changed = false;
+    for (const r of sources) {
+      const home = new Set(r.hp!.map(keyOf)), away = new Set(r.ap!.map(keyOf));
+      const way = rawSidesWay(home, away, r0, r1);
+      if (way === 'unexplained') { ctx.inc('line_sides_unexplained'); continue; }
+      if (way === 'unclear') continue;
+      const homeProg = way === 'straight' ? P[0]! : P[1]!, awayProg = way === 'straight' ? P[1]! : P[0]!;
+      const lines = await selectAll<Record<string, unknown>>(db, 'college_game_player_stats', '*', (q) => q.eq('game_id', gameId).eq('source', r.source));
+      const target = (l: Record<string, unknown>) => {
+        const k = nameKey(String(l.first_name ?? ''), String(l.last_name ?? ''));
+        const inH = home.has(k), inA = away.has(k);
+        return inH === inA ? (l.program_id as string) : inH ? homeProg : awayProg;
+      };
+      const moves = lines.filter((l) => target(l) !== l.program_id);
+      if (!moves.length) continue;
+      // Rewrite this source's lines for the game in one go (a swap would collide on the key mid-way); a line already
+      // on the right side under the same key wins over a moved copy.
+      const next = new Map<string, Record<string, unknown>>();
+      for (const l of [...lines.filter((x) => !moves.includes(x)), ...moves]) {
+        const t = target(l); const k = `${t}|${l.source_key}`;
+        if (!next.has(k)) next.set(k, { ...l, program_id: t });
+        else ctx.inc('line_sides_duplicates_dropped');
+      }
+      const del = await db.from('college_game_player_stats').delete().eq('game_id', gameId).eq('source', r.source);
+      if (del.error) throw new Error(`line sides delete ${gameId}: ${del.error.message}`);
+      const ins = await db.from('college_game_player_stats').insert([...next.values()]);
+      if (ins.error) throw new Error(`line sides insert ${gameId}: ${ins.error.message}`);
+      ctx.inc('line_sides_lines_moved', moves.length); ctx.inc(`line_sides_sources_fixed_${r.source}`);
+      changed = true;
+    }
+    // A school page our parser read with both teams under one (Emerson at Connecticut College: the stored page itself
+    // lists every player under the home side) can't settle it from the box score. Then the rosters do: a line whose
+    // player is on the other team's roster and not on its own moves across, or goes when that side already has them.
+    for (const source of ['site', 'ncaa']) {
+      const lines = await selectAll<Record<string, unknown>>(db, 'college_game_player_stats', '*', (q) => q.eq('game_id', gameId).eq('source', source));
+      if (!lines.length) continue;
+      const keyOfLine = (l: Record<string, unknown>) => nameKey(String(l.first_name ?? ''), String(l.last_name ?? ''));
+      const rosterOf = (pid: unknown) => (pid === P[0] ? r0 : pid === P[1] ? r1 : null);
+      const other = (pid: unknown) => (pid === P[0] ? P[1]! : P[0]!);
+      const moves = lines.filter((l) => { const own = rosterOf(l.program_id), opp = rosterOf(other(l.program_id)); const k = keyOfLine(l); return !!own && !!opp && !own.has(k) && opp.has(k); });
+      if (!moves.length) continue;
+      const target = (l: Record<string, unknown>) => (moves.includes(l) ? other(l.program_id) : (l.program_id as string));
+      const onTarget = new Set(lines.filter((l) => !moves.includes(l)).map((l) => `${l.program_id}|${keyOfLine(l)}`));
+      const next = new Map<string, Record<string, unknown>>();
+      for (const l of [...lines.filter((x) => !moves.includes(x)), ...moves]) {
+        const t = target(l);
+        if (moves.includes(l) && onTarget.has(`${t}|${keyOfLine(l)}`)) { ctx.inc('line_sides_duplicates_dropped'); continue; }
+        const k = `${t}|${l.source_key}`;
+        if (!next.has(k)) next.set(k, { ...l, program_id: t }); else ctx.inc('line_sides_duplicates_dropped');
+      }
+      const del = await db.from('college_game_player_stats').delete().eq('game_id', gameId).eq('source', source);
+      if (del.error) throw new Error(`line sides delete ${gameId}: ${del.error.message}`);
+      const ins = await db.from('college_game_player_stats').insert([...next.values()]);
+      if (ins.error) throw new Error(`line sides insert ${gameId}: ${ins.error.message}`);
+      ctx.inc('line_sides_lines_moved_by_roster', moves.length);
+      changed = true;
+    }
+    if (!changed) continue;
+    ctx.inc('line_sides_games_fixed');
+    const rl = await relinkGamePlayers(db, gameId, season);
+    ctx.inc('line_sides_players_relinked', rl.relinked); ctx.inc('line_sides_players_created', rl.created); ctx.inc('line_sides_bogus_players_removed', rl.removed);
+  }
 }
 
 /** Each source's team rows that fit the score only the other way round move across with their lines and events. */
