@@ -103,7 +103,9 @@ async function collegeChecks(db: Db, season: number): Promise<AuditRow[]> {
 /**
  * Leagues left out of the pro headshot targets (Evan, 2026-12-08): none has photos on a source we may use. Amateur or
  * lapsed with no club roster pages (USL League Two, NISA, WPSL, NPSL); MLS Next Pro's rosters live on the league's own
- * site (off limits) apart from the few on MLS club sites. Their players still get a photo when one exists. The labels
+ * site (off limits) apart from the few on MLS club sites. The 2025 FIFA Club World Cup and its play-in (played in the
+ * US, so part of the US scene) are foreign clubs' squads with the provider's 150 px photos (added the same day).
+ * Their players still get a photo when one exists. The labels
  * below name every league in this list, so the Quality tab and Home always say what is not counted.
  */
 export const PHOTO_TARGET_SKIP: ReadonlyMap<number, string> = new Map([
@@ -112,6 +114,8 @@ export const PHOTO_TARGET_SKIP: ReadonlyMap<number, string> = new Map([
   [523, 'NISA'],
   [1116, 'WPSL'],
   [1118, 'NPSL'],
+  [15, 'FIFA Club World Cup'],
+  [1186, 'Club World Cup play-in'],
 ]);
 export const PHOTO_SKIP_NOTE = `not counted: ${[...PHOTO_TARGET_SKIP.values()].join(', ')}`;
 

@@ -11,7 +11,7 @@ const all = async (table, cols, apply) => { const out = []; for (let from = 0; ;
 const pct = (a, b) => (b ? `${Math.round((a / b) * 1000) / 10}%` : '-');
 const US = new Set([253, 254, 255, 489, 909, 1130]);
 // Left out of the audit's photo:pro targets: keep equal to PHOTO_TARGET_SKIP in src/jobs/statAudit.ts.
-const SKIP = new Set([909, 256, 523, 1116, 1118]);
+const SKIP = new Set([909, 256, 523, 1116, 1118, 15, 1186]);
 const minor = (bd) => bd && new Date(bd) > new Date(Date.now() - 18 * 365.25 * 86400_000);
 
 const leagues = (await all('pro_leagues', 'id,name,country,current_season', (q) => q.eq('enabled', true).eq('scope', 'club'))).filter((l) => l.country === 'USA' || US.has(l.id));
