@@ -6,9 +6,12 @@
 // page also carries the network menu's club crests (`?w=25&h=25&crop=1`, alt = a club's name): those are dropped.
 // A club that runs men's and women's sides on one domain has a page per side (`/roster/type/<side>/`).
 //
-// Not read (2026-12-07): Loudoun United (roster graphics with no names), New Mexico United and Forward Madison
-// (photos without names), AV Alta (no roster on the page), Corpus Christi, FC Naples and Boise (no club page
-// found), Spokane Zephyr and other sides not in the provider's tables. MLS Next Pro's Chattanooga FC hosts its own
+// Not read (2026-12-07): Loudoun United (roster graphics with no names), New Mexico United (photos without names;
+// nmunited.com lapsed to a domain seller by 2026-12-08), AV Alta (roster holds one placeholder entry), Corpus
+// Christi (no club page found), FC Naples (empty roster, re-checked 2026-12-08), Spokane Zephyr and other sides not
+// in the provider's tables. Added 2026-12-08: Athletic Club Boise (page now up) and Forward Madison, whose page
+// shows photos without names but whose site's own roster records (WordPress REST, `sec_roster`) carry both: see
+// SE_API_SITES and parseSecRosterJson. MLS Next Pro's Chattanooga FC hosts its own
 // roster on the MLS clubs' platform with bare-name alt text, read as named images. Pure parser;
 // tests/photos/uslRoster.test.ts.
 import { originalUrl, nameFromAlt, type NamedImage } from './nwsl.js';
@@ -28,11 +31,48 @@ export const USL_SITES: Record<number, string> = {
   3991: se('charlotteindependence.com'), 4024: se('richmondkickers.com'), 4108: se('tormentafc.com'), 9016: se('chattanoogaredwolves-sc.com'),
   9026: se('greenvilletriumph.com'), 9033: se('nycosmos.com', '/club-roster/'), 10283: se('unionomaha.com'), 16679: se('fortwaynefc.com'),
   18905: se('oneknoxsc.com'), 21289: se('sarasotaparadise.us'), 22785: se('uslspokane.com'), 25486: se('heartsofpine.com'), 25488: se('westchestersc.com'),
+  27251: se('acboise.com'),
   // USL Super League
   24657: se('brooklynfootballclub.com', '/roster/type/women/'), 24658: se('carolinaascent.com'), 24659: se('dcpowerfootballclub.com'),
   24660: se('dallastrinityfc.com'), 24661: se('ftlutd.com'), 24663: se('tampabaysunfc.com'), 24664: se('lexsporting.com', '/roster/type/womens-roster/'),
   25855: se('sportingjax.com', '/roster/type/womens-roster/'),
 };
+
+/** Clubs read through their own site's roster records (`/wp-json/wp/v2/sec_roster`, the same SportsEngine site as
+ *  the roster page) because the page itself has no names. Origin per provider team id. */
+export const SE_API_SITES: Record<number, string> = {
+  9025: 'https://www.forwardmadisonfc.com', // USL League One
+};
+
+/** The club site's roster records with each one's featured image. */
+export const secRosterApiUrl = (origin: string): string => `${origin}/wp-json/wp/v2/sec_roster?per_page=100&_embed=wp:featuredmedia`;
+
+const titleCase = (s: string) => (s === s.toUpperCase() ? s.toLowerCase().replace(/(^|[\s'’-])(\p{L})/gu, (_, a: string, b: string) => a + b.toUpperCase()) : s);
+
+/**
+ * Players with a photo from a club site's roster records. Only a square-ish picture counts (within 15% of 1:1): the
+ * 16:9 and 4:5 signing graphics many clubs attach carry text and are sometimes filed under the wrong player
+ * (Forward Madison, 2026-12-08), so they are never used. "#7 Joshua Bolma" and "MIKE STOUT" become plain names.
+ */
+export function parseSecRosterJson(records: unknown, base: string): NamedImage[] {
+  if (!Array.isArray(records)) return [];
+  const out: NamedImage[] = [];
+  const seen = new Set<string>();
+  for (const r of records as any[]) {
+    const media = r?._embedded?.['wp:featuredmedia']?.[0];
+    const src: string | undefined = media?.source_url;
+    const w = Number(media?.media_details?.width), h = Number(media?.media_details?.height);
+    if (!src || !w || !h || Math.abs(w / h - 1) > 0.15) continue;
+    if (/signed|signing|artboard|16[_x-]9|4[_x-]5/i.test(src)) continue;
+    const name = titleCase(decode(String(r?.title?.rendered ?? '')).replace(/<[^>]+>/g, '').replace(/^#\s*\d{1,2}\s+/, '').replace(/\s+/g, ' ').trim());
+    if (!PERSON.test(name)) continue;
+    const url = wpPhotoUrl(src, base);
+    if (!url || seen.has(name)) continue;
+    seen.add(name);
+    out.push({ name, url });
+  }
+  return out;
+}
 
 /** Other lower-league clubs whose own roster page names each photo in its alt text (read with parseNamedImages). */
 export const NAMED_SITES: Record<number, string> = {

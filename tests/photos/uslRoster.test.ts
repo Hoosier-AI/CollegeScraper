@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { NAMED_SITES, USL_SITES, parseSportsEngineRoster, wpPhotoUrl } from '../../src/sources/clubs/usl.js';
+import { NAMED_SITES, SE_API_SITES, USL_SITES, parseSportsEngineRoster, wpPhotoUrl } from '../../src/sources/clubs/usl.js';
+import { PERSON_SITES } from '../../src/sources/clubs/schemaPeople.js';
 import { MLS_SITES, matchCard, rosterUrl } from '../../src/sources/clubs/mls.js';
 import { NWSL_SITES, nameFromAlt, originalUrl, parseNamedImages } from '../../src/sources/clubs/nwsl.js';
 import { hasClubPage } from '../../src/jobs/pro/photos.js';
@@ -29,7 +30,7 @@ describe('USL club roster page (SportsEngine)', () => {
 
 describe('club page registry', () => {
   it('reads club domains only, never a league site', () => {
-    const all = [...Object.values(MLS_SITES), ...Object.values(NWSL_SITES), ...Object.values(USL_SITES), ...Object.values(NAMED_SITES)];
+    const all = [...Object.values(MLS_SITES), ...Object.values(NWSL_SITES), ...Object.values(USL_SITES), ...Object.values(NAMED_SITES), ...Object.values(SE_API_SITES), ...Object.values(PERSON_SITES)];
     expect(all.some((u) => /mlssoccer\.com|mlsnextpro\.com|nwslsoccer\.com|uslchampionship\.com|uslleagueone\.com|uslsuperleague\.com|usl\.com/.test(new URL(u).hostname))).toBe(false);
     expect(hasClubPage(4015)).toBe(true);
     expect(hasClubPage(1)).toBe(false);
