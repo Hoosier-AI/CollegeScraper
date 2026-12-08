@@ -100,6 +100,12 @@ async function collegeChecks(db: Db, season: number): Promise<AuditRow[]> {
   return out;
 }
 
+/**
+ * Amateur and lapsed leagues with no club roster pages and no photos on any source we may use (USL League Two, NISA,
+ * WPSL, NPSL). Evan, 2026-12-08: leave them out of the headshot targets; their players still get a photo when one exists.
+ */
+export const PHOTO_TARGET_SKIP = new Set([256, 523, 1116, 1118]);
+
 /** Headshots and rosters (2026-12): every player we show should have a real photo, and every program a roster this season. */
 async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
   const out: AuditRow[] = [];
@@ -121,8 +127,9 @@ async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
   const withPhoto = shown.filter((l) => hotlinkable(l.headshot_url) || hotlinkable(l.college_players?.photo_url));
   if (shown.length) out.push({ area: 'college', check_key: 'photo:college', label: 'Headshots: D1 players this season with a photo we can show', target: 0.85, compared: shown.length, agree: withPhoto.length, rate: Math.round((withPhoto.length / shown.length) * 1000) / 1000, worst: [] });
   // Pro: the US scene's current squads: a photo that is a face (the silhouette is cleared by pro-photos) and has
-  // been checked. Minors are left out (they show initials by rule).
-  const leagues = (await selectAll<any>(db, 'pro_leagues', 'id,country,current_season', (q) => q.eq('enabled', true).eq('scope', 'club').not('current_season', 'is', null))).filter((l) => isUsScene(l.id, l.country));
+  // been checked. Minors are left out (they show initials by rule), and so are the PHOTO_TARGET_SKIP leagues.
+  const leagues = (await selectAll<any>(db, 'pro_leagues', 'id,country,current_season', (q) => q.eq('enabled', true).eq('scope', 'club').not('current_season', 'is', null)))
+    .filter((l) => isUsScene(l.id, l.country) && !PHOTO_TARGET_SKIP.has(Number(l.id)));
   const teamIds = new Set<number>();
   for (const l of leagues) for (const r of await selectAll<any>(db, 'pro_standings', 'team_id', (q) => q.eq('league_id', l.id).eq('season', l.current_season))) teamIds.add(r.team_id);
   const squads = teamIds.size ? await selectIn<any>(db, 'pro_squads', 'player_id', 'team_id', [...teamIds]) : [];
@@ -132,9 +139,9 @@ async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
   const real = adults.filter((p) => p.photo && p.photo_checked_at);
   const good = adults.filter((p) => p.photo && p.photo_checked_at && (p.photo_px ?? 0) >= 400);
   if (adults.length) {
-    out.push({ area: 'pro', check_key: 'photo:pro', label: 'Headshots: US-league players with a real photo (checked, not the silhouette)', target: 0.9, compared: adults.length, agree: real.length, rate: Math.round((real.length / adults.length) * 1000) / 1000,
+    out.push({ area: 'pro', check_key: 'photo:pro', label: 'Headshots: US pro-league players with a real photo (checked, not the silhouette)', target: 0.9, compared: adults.length, agree: real.length, rate: Math.round((real.length / adults.length) * 1000) / 1000,
       worst: adults.filter((p) => !(p.photo && p.photo_checked_at)).slice(0, 20).map((p) => ({ who: String(p.display_name), ours: 0, theirs: 1 })) });
-    out.push({ area: 'pro', check_key: 'photo:pro-good', label: 'Headshots: US-league players with a photo of 400 px or more', target: 0.6, compared: adults.length, agree: good.length, rate: Math.round((good.length / adults.length) * 1000) / 1000, worst: [] });
+    out.push({ area: 'pro', check_key: 'photo:pro-good', label: 'Headshots: US pro-league players with a photo of 400 px or more', target: 0.6, compared: adults.length, agree: good.length, rate: Math.round((good.length / adults.length) * 1000) / 1000, worst: [] });
   }
   return out;
 }
