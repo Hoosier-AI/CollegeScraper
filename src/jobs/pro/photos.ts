@@ -1,7 +1,7 @@
 // pro-photos (2026-12): a real headshot for every pro player we show, in the order Evan set: the club's own roster
 // photo first (club sites: MLS and their Next Pro and NWSL sections in src/sources/clubs/mls.ts, NWSL in nwsl.ts,
 // USL Championship, League One and Super League in usl.ts (Forward Madison through its site's roster records), Denver
-// Summit's schema.org cards in schemaPeople.ts; Evan allowed reading club pages on 2026-11-30; the league
+// Summit's schema.org cards in schemaPeople.ts, Liga MX Femenil clubs in ligamxf.ts; Evan allowed reading club pages on 2026-11-30; the league
 // sites themselves stay off limits), then Wikidata's portrait (P18, a Wikimedia Commons file; no credit line by policy, 2026-11-16),
 // then the provider's 150 px photo when it is a real face. The provider's grey silhouette (one file for every player
 // without a photo) is cleared, so the site and Plaibook draw initials instead of a grey ghost.
@@ -25,6 +25,7 @@ import { MLS_SITES, matchCard, parseMlsRoster, rosterUrl, squareUrl, trimCardFra
 import { NWSL_SITES, parseNamedImages } from '../../sources/clubs/nwsl.js';
 import { NAMED_SITES, SE_API_SITES, USL_SITES, parseSecRosterJson, parseSportsEngineRoster, secRosterApiUrl } from '../../sources/clubs/usl.js';
 import { PERSON_SITES, parsePersonCards } from '../../sources/clubs/schemaPeople.js';
+import { LIGAMXF_SITES } from '../../sources/clubs/ligamxf.js';
 
 interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
 
@@ -50,7 +51,7 @@ async function portraitFiles(f: ReturnType<typeof makeFetcher>, qids: string[]):
 }
 
 /** A club whose own roster page we read for photos. */
-export const hasClubPage = (teamId: number): boolean => !!(MLS_SITES[teamId] || NWSL_SITES[teamId] || NAMED_SITES[teamId] || USL_SITES[teamId] || SE_API_SITES[teamId] || PERSON_SITES[teamId]);
+export const hasClubPage = (teamId: number): boolean => !!(MLS_SITES[teamId] || NWSL_SITES[teamId] || NAMED_SITES[teamId] || USL_SITES[teamId] || SE_API_SITES[teamId] || PERSON_SITES[teamId] || LIGAMXF_SITES[teamId]);
 
 export async function proPhotos(ctx: JobContext): Promise<void> {
   const db = ctx.db;
@@ -97,9 +98,9 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
   const rosterFor = async (teamId: number): Promise<RosterCard[] | null> => {
     if (rosters.has(teamId)) return rosters.get(teamId)!;
     const host = MLS_SITES[teamId], page = NWSL_SITES[teamId] ?? NAMED_SITES[teamId], usl = USL_SITES[teamId];
-    const api = SE_API_SITES[teamId], people = PERSON_SITES[teamId];
+    const api = SE_API_SITES[teamId], people = PERSON_SITES[teamId], mx = LIGAMXF_SITES[teamId];
     let cards: RosterCard[] | null = null;
-    if (host || page || usl || api || people) {
+    if (host || page || usl || api || people || mx) {
       try {
         // An MLS card's `asset` is the platform's image id; a named-image or USL one carries the file's address instead.
         const named = (imgs: { name: string; url: string }[]) => imgs.map((i) => ({ name: i.name, number: null, asset: i.url }));
@@ -107,6 +108,7 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
           : usl ? named(parseSportsEngineRoster((await f.get(usl, { noStore: true })).text, usl))
           : api ? named(parseSecRosterJson(JSON.parse((await f.get(secRosterApiUrl(api), { noStore: true })).text), api))
           : people ? named(parsePersonCards((await f.get(people, { noStore: true })).text, people))
+          : mx ? named(mx.read((await f.get(mx.url, { noStore: true })).text, mx.url))
           : named(parseNamedImages((await f.get(page!, { noStore: true })).text, page!));
         ctx.inc('club_rosters'); ctx.inc('club_cards', cards.length);
       } catch { ctx.inc('club_roster_errors'); }
