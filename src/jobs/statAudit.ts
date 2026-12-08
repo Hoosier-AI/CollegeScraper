@@ -101,10 +101,19 @@ async function collegeChecks(db: Db, season: number): Promise<AuditRow[]> {
 }
 
 /**
- * Amateur and lapsed leagues with no club roster pages and no photos on any source we may use (USL League Two, NISA,
- * WPSL, NPSL). Evan, 2026-12-08: leave them out of the headshot targets; their players still get a photo when one exists.
+ * Leagues left out of the pro headshot targets (Evan, 2026-12-08): none has photos on a source we may use. Amateur or
+ * lapsed with no club roster pages (USL League Two, NISA, WPSL, NPSL); MLS Next Pro's rosters live on the league's own
+ * site (off limits) apart from the few on MLS club sites. Their players still get a photo when one exists. The labels
+ * below name every league in this list, so the Quality tab and Home always say what is not counted.
  */
-export const PHOTO_TARGET_SKIP = new Set([256, 523, 1116, 1118]);
+export const PHOTO_TARGET_SKIP: ReadonlyMap<number, string> = new Map([
+  [909, 'MLS Next Pro'],
+  [256, 'USL League Two'],
+  [523, 'NISA'],
+  [1116, 'WPSL'],
+  [1118, 'NPSL'],
+]);
+export const PHOTO_SKIP_NOTE = `not counted: ${[...PHOTO_TARGET_SKIP.values()].join(', ')}`;
 
 /** Headshots and rosters (2026-12): every player we show should have a real photo, and every program a roster this season. */
 async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
@@ -139,9 +148,9 @@ async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
   const real = adults.filter((p) => p.photo && p.photo_checked_at);
   const good = adults.filter((p) => p.photo && p.photo_checked_at && (p.photo_px ?? 0) >= 400);
   if (adults.length) {
-    out.push({ area: 'pro', check_key: 'photo:pro', label: 'Headshots: US pro-league players with a real photo (checked, not the silhouette)', target: 0.9, compared: adults.length, agree: real.length, rate: Math.round((real.length / adults.length) * 1000) / 1000,
+    out.push({ area: 'pro', check_key: 'photo:pro', label: `Headshots: US pro-league players with a real photo (checked, not the silhouette; ${PHOTO_SKIP_NOTE})`, target: 0.9, compared: adults.length, agree: real.length, rate: Math.round((real.length / adults.length) * 1000) / 1000,
       worst: adults.filter((p) => !(p.photo && p.photo_checked_at)).slice(0, 20).map((p) => ({ who: String(p.display_name), ours: 0, theirs: 1 })) });
-    out.push({ area: 'pro', check_key: 'photo:pro-good', label: 'Headshots: US pro-league players with a photo of 400 px or more', target: 0.6, compared: adults.length, agree: good.length, rate: Math.round((good.length / adults.length) * 1000) / 1000, worst: [] });
+    out.push({ area: 'pro', check_key: 'photo:pro-good', label: `Headshots: US pro-league players with a photo of 400 px or more (${PHOTO_SKIP_NOTE})`, target: 0.6, compared: adults.length, agree: good.length, rate: Math.round((good.length / adults.length) * 1000) / 1000, worst: [] });
   }
   return out;
 }
