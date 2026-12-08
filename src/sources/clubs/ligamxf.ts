@@ -3,8 +3,9 @@
 // (ligamx.net, ligafemenil.mx) are never read. No page puts the name in the image's alt text, so each reader joins
 // name and photo through the card. Pure parsers; tests/photos/ligamxf.test.ts.
 //
-// Not read: Monterrey (rayados.com serves 230 x 300 photos, under the 400 px a club photo needs) and Pachuca
-// (tuzos.com.mx answers 403 to anything but a full browser: its bot protection is not worked around).
+// Monterrey (rayados.com) serves 230 x 300 photos: below 400 px, so pro-photos stores one only for a player left with
+// no photo at all (Evan, 2026-12-08). Not read: Pachuca (tuzos.com.mx answers 403 to anything but a full browser:
+// its bot protection is not worked around).
 import { originalUrl, type NamedImage } from './nwsl.js';
 import { fullUpload } from './schemaPeople.js';
 
@@ -77,10 +78,18 @@ export const parseChivas: Reader = (html, base) => collect(
   (u) => u.replace(/\/jugadores\/list\/(\d+)\.jpg/i, '/jugadores/detalle/$1.png'),
 );
 
+/** Rayadas (Monterrey): the photo link and the name link both point at `/plantel/detalle_femenil/<id>`; join on it. */
+export const parseRayados: Reader = (html, base) => {
+  const photos = new Map<string, string>();
+  for (const m of html.matchAll(/detalle_femenil\/(\d+)"[^>]*class="img[^"]*"[^>]*>\s*<img\b[^>]*\bsrc="([^"]+)"/gi)) if (!photos.has(m[1]!)) photos.set(m[1]!, m[2]!);
+  return collect([...html.matchAll(/<a href="[^"]*detalle_femenil\/(\d+)">([^<]+)<\/a>/gi)].map((m): [string, string | undefined] => [m[2]!, photos.get(m[1]!)]), base);
+};
+
 /** Squad page and reader per provider team id (pro_teams.id), on each club's own domain. */
 export const LIGAMXF_SITES: Record<number, { url: string; read: Reader }> = {
   14884: { url: 'https://www.tigres.com.mx/es/tigres-femenil/plantel/', read: parseTigres },
   14868: { url: 'https://www.clubamerica.com.mx/plantilla-femenil', read: parseAmerica },
   14872: { url: 'https://www.xolos.com.mx/equipos/femenil/jugadores', read: parseXolos },
   14876: { url: 'https://www.chivasfemenil.mx/es/jugadoras/lista', read: parseChivas },
+  14879: { url: 'https://www.rayados.com/es/plantel/femenil', read: parseRayados },
 };

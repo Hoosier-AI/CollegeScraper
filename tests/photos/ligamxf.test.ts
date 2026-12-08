@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { LIGAMXF_SITES, parseAmerica, parseChivas, parseTigres, parseXolos } from '../../src/sources/clubs/ligamxf.js';
+import { LIGAMXF_SITES, parseAmerica, parseChivas, parseRayados, parseTigres, parseXolos } from '../../src/sources/clubs/ligamxf.js';
 import { hasClubPage } from '../../src/jobs/pro/photos.js';
 
 describe('Liga MX Femenil club squad pages', () => {
@@ -27,9 +27,14 @@ describe('Liga MX Femenil club squad pages', () => {
         Blanca Félix          </h4></div></a>`;
     expect(parseChivas(html, LIGAMXF_SITES[14876]!.url)).toEqual([{ name: 'Blanca Félix', url: 'https://storage.chivasdecorazon.com.mx/2018/jugadores/detalle/27.png' }]);
   });
-  it('the four clubs count as club pages; Monterrey and Pachuca are not read', () => {
-    for (const id of [14884, 14868, 14872, 14876]) expect(hasClubPage(id)).toBe(true);
-    expect(hasClubPage(14879)).toBe(false);
+  it('Rayadas: photo and name joined on the player page id, desktop and mobile copies counted once', () => {
+    const block = `<a href="https://www.rayados.com/es/plantel/detalle_femenil/321" class="img"><img src="https://storage.rayados.com/jugadores/321_Godinez-D.png" alt=""/></a>
+      <div class="stlPlantel2"><span><a href="https://www.rayados.com/es/plantel/detalle_femenil/321">Alejandría Godínez</a></span></div>`;
+    expect(parseRayados(block + block.replace('class="img"', 'class="imgPlabtel"'), LIGAMXF_SITES[14879]!.url))
+      .toEqual([{ name: 'Alejandría Godínez', url: 'https://storage.rayados.com/jugadores/321_Godinez-D.png' }]);
+  });
+  it('five clubs count as club pages; Pachuca is not read', () => {
+    for (const id of [14884, 14868, 14872, 14876, 14879]) expect(hasClubPage(id)).toBe(true);
     expect(hasClubPage(14881)).toBe(false);
   });
 });

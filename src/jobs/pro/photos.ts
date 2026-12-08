@@ -123,6 +123,9 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
     if (await ctx.cancelled()) return;
     const patch: Record<string, unknown> = { photo_checked_at: now };
     let settled = false;
+    // A club photo under 400 px is held, not stored: it is used only if the player ends the run with no photo at all
+    // (Evan, 2026-12-08; Monterrey's 230 px cards are still sharper than the provider's 150 px).
+    let heldClub: Buffer | null = null;
     // 0. The club's own roster photo, cropped around the face and stored like a Commons one.
     for (const teamId of teamsOf.get(p.id) ?? []) {
       if (settled) break;
@@ -133,17 +136,18 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
       try {
         const url = /^https?:\/\//.test(card.asset) ? card.asset : squareUrl(card.asset);
         const bytes = await trimCardFrame(url, (await f.getBytes(url, { maxBytes: 12_000_000 })).bytes);
-        const j = await judge(bytes, { allowLow: false });
-        if (j.ok) {
+        const j = await judge(bytes);
+        if (j.ok && j.grade === 'good') {
           const stored = await storeHeadshot(db, 'pro', p.id, bytes);
           Object.assign(patch, { photo: stored.url, photo_source: 'club', photo_px: stored.px });
           settled = true; ctx.inc('club_stored');
-        } else ctx.inc(`club_${j.reason}`);
+        } else if (j.ok) { heldClub ??= bytes; ctx.inc('club_low_held'); } else ctx.inc(`club_${j.reason}`);
       } catch (err) { ctx.inc(err instanceof HttpError && err.status === 404 ? 'club_missing' : 'club_error'); }
     }
     // 1. Wikidata's portrait, stored in our bucket at 512 px (and 1024 px) when it is a good headshot.
     const file = p.wikidata_qid ? portraits.get(p.wikidata_qid) : undefined;
-    if (file && !settled && p.photo_source !== 'club') {
+    // A small club photo (under 400 px) gives way to a good portrait.
+    if (file && !settled && (p.photo_source !== 'club' || (p.photo_px ?? 0) < 400)) {
       try {
         const r = await f.getBytes(commonsUrl(file), { documentedApi: true, maxBytes: 12_000_000 });
         const j = await judge(r.bytes, { allowLow: false });
@@ -172,6 +176,14 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
           patch.photo_provider = provider;
         } catch { ctx.inc('provider_error'); }
       } else ctx.inc('no_source');
+    }
+    // 3. The held small club photo, only when nothing above left the player a photo.
+    if (heldClub && !settled && !('photo' in patch ? patch.photo : p.photo)) {
+      try {
+        const stored = await storeHeadshot(db, 'pro', p.id, heldClub);
+        Object.assign(patch, { photo: stored.url, photo_source: 'club', photo_px: stored.px });
+        ctx.inc('club_low_stored');
+      } catch { ctx.inc('club_error'); }
     }
     const { error } = await db.from('pro_players').update(patch).eq('id', p.id);
     if (error) ctx.inc('update_errors');
