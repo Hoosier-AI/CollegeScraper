@@ -5,7 +5,7 @@ import { agreeWithin, summarize } from '../src/jobs/statAudit.js';
 import { PLAYER_MIN_SAMPLE, PLAYER_STATS } from '../src/ui/queries.js';
 import { parseFollows } from '../src/ui/follows.js';
 import { collegePlayerCard, limiter, proMatchCard, proPlayerCard, sniff } from '../src/seo/og.js';
-import { conferencesBody, proCoachHead } from '../src/seo/extra.js';
+import { coachHead, conferencesBody, proCoachHead } from '../src/seo/extra.js';
 
 const ctx = { baseUrl: 'https://stats.example', currentSeason: 2026 };
 
@@ -109,6 +109,18 @@ describe('new search-engine pages', () => {
     const h = proCoachHead({ coach: { name: 'D. Smith' }, career: [{ team: { name: 'Charlotte', slug: 'charlotte' }, start: '2024-02-01', end: null, current: true }], trophies: [] } as any, 14, ctx);
     expect(h.description).toContain('in charge of Charlotte');
     expect(h.description).not.toMatch(/0 trophies/);
+  });
+  it('a pro coach is indexed with two clubs or a trophy, not with one club and nothing else', () => {
+    const job = (id: number, name: string) => ({ team: { id, name, slug: null }, start: '2024-02-01', end: null, current: true });
+    const one = { coach: { name: 'D. Smith' }, career: [job(1, 'A'), job(1, 'A')], trophies: [] } as any;
+    expect(proCoachHead(one, 14, ctx).robots).toBe('noindex,follow');
+    expect(proCoachHead({ ...one, career: [job(1, 'A'), job(2, 'B')] }, 14, ctx).robots).toBeNull();
+    expect(proCoachHead({ ...one, trophies: [{ league: 'MLS Cup', country: 'USA', season: 2025 }] }, 14, ctx).robots).toBeNull();
+  });
+  it('a college coach is indexed only after a season as head coach', () => {
+    const s = (is_head: boolean) => ({ season: 2026, title: is_head ? 'Head Coach' : 'Volunteer Assistant Coach', is_head, program: null, record: null });
+    expect(coachHead({ coach: { name: 'A. Assistant' }, seasons: [s(false)], head_record: null } as any, 'x', ctx).robots).toBe('noindex,follow');
+    expect(coachHead({ coach: { name: 'H. Coach' }, seasons: [s(false), s(true)], head_record: null } as any, 'x', ctx).robots).toBeNull();
   });
 });
 

@@ -1,7 +1,7 @@
 // Pure head/body/template rendering for the server-rendered public pages.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { conferenceHead, matchHead, notFoundHead, playerHead, renderHead, teamHead } from '../src/seo/head.js';
+import { conferenceHead, isThinPlayer, matchHead, notFoundHead, playerHead, renderHead, teamHead } from '../src/seo/head.js';
 import { matchBody, playerBody, teamBody, ctaHref } from '../src/seo/body.js';
 import { injectPage, plainShell } from '../src/seo/template.js';
 import { classLabel, clip, parseSeason } from '../src/seo/util.js';
@@ -34,6 +34,11 @@ describe('teamHead', () => {
     const bc = ldOf(h, 'BreadcrumbList');
     expect(bc.itemListElement.map((i: any) => i.name)).toEqual(['Plaibook Live', 'Teams', "Duke Men's Soccer"]);
   });
+  it('gives a program with no current season the plain address it is listed under (Houston Baptist)', () => {
+    const old = teamFixture({ season: 2024, default_season: 2024 });
+    expect(teamHead(old, ctx).canonical).toBe('https://plaibook-college-scraper.onrender.com/teams/duke/men');
+    expect(teamHead(teamFixture({ season: 2023, default_season: 2024 }), ctx).canonical).toBe('https://plaibook-college-scraper.onrender.com/teams/duke/men?season=2023');
+  });
   it('noindexes programs that are not NCAA members that season', () => {
     expect(teamHead(teamFixture({ member: false }), ctx).robots).toBe('noindex,follow');
   });
@@ -54,6 +59,17 @@ describe('playerHead', () => {
     none.seasons = none.seasons.map((s) => ({ ...s, gp: 0 }));
     expect(playerHead(none, ctx).robots).toBe('noindex,follow');
     expect(playerHead(playerFixture({ noindex: true }), ctx).robots).toBe('noindex,follow');
+  });
+  it('noindexes 1-2 games with no goal or assist, and indexes again at 3 games or a goal or assist', () => {
+    const base = playerFixture();
+    const one = (over: Record<string, number>) => ({ ...base, seasons: [{ ...base.seasons[0]!, gp: 2, goals: 0, assists: 0, ...over }] });
+    expect(isThinPlayer(one({}))).toBe(true);
+    expect(playerHead(one({}), ctx).robots).toBe('noindex,follow');
+    expect(playerHead(one({ gp: 3 }), ctx).robots).toBeNull();
+    expect(playerHead(one({ goals: 1 }), ctx).robots).toBeNull();
+    expect(playerHead(one({ assists: 1 }), ctx).robots).toBeNull();
+    // Career, not one season: two seasons of 2 games is 4.
+    expect(playerHead({ ...base, seasons: [one({}).seasons[0]!, { ...one({}).seasons[0]!, season: 2025 }] }, ctx).robots).toBeNull();
   });
 });
 

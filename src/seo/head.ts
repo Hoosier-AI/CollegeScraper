@@ -36,7 +36,10 @@ const teamLd = (ctx: HeadContext, t: TeamRef) => ({ '@type': 'SportsTeam', name:
 
 // ---------- team ----------
 export function teamHead(t: TeamPage, ctx: HeadContext): HeadMeta {
-  const canonical = abs(ctx, teamPath(t, t.season, ctx.currentSeason));
+  // The season the plain address shows gets the plain address: a program with no current season (Houston Baptist,
+  // renamed) once canonicalized to ?season=2024 while the sitemap listed the plain address.
+  const shown = t.season === (t.default_season ?? ctx.currentSeason) ? null : t.season;
+  const canonical = abs(ctx, teamPath(t, shown, ctx.currentSeason));
   const name = teamTitle(t);
   const head = t.coaches.find((c) => c.is_head) ?? null;
   const bits: string[] = [];
@@ -58,12 +61,18 @@ export function teamHead(t: TeamPage, ctx: HeadContext): HeadMeta {
   return {
     title: `${name} ${t.season}: Roster, Schedule and Stats${SUFFIX}`,
     description, canonical, robots: t.member ? null : NOINDEX, ogType: 'website', image: ogCard(ctx, teamPath(t)),
-    jsonLd: [team, breadcrumbs(ctx, [{ name: SITE_NAME, path: '/' }, { name: 'Teams', path: '/teams' }, { name, path: teamPath(t, t.season, ctx.currentSeason) }])],
+    jsonLd: [team, breadcrumbs(ctx, [{ name: SITE_NAME, path: '/' }, { name: 'Teams', path: '/teams' }, { name, path: teamPath(t, shown, ctx.currentSeason) }])],
   };
 }
 
 // ---------- player ----------
 export const appearances = (p: PlayerPage): number => p.seasons.reduce((n, s) => n + (s.gp ?? 0), 0);
+/** Games a player must reach (or score / assist once) before the page is indexed: 1-2 appearances with nothing else
+ *  is a row of zeros (~90 words), and 30k of them weighed on how Google rates the whole site (Evan, 2026-12-14).
+ *  The sitemap's per-season filter (src/seo/data.ts playersQuery) is the same rule applied to one season. */
+export const MIN_INDEX_GAMES = 3;
+export const isThinPlayer = (p: PlayerPage): boolean =>
+  appearances(p) < MIN_INDEX_GAMES && !p.seasons.some((s) => (s.goals ?? 0) > 0 || (s.assists ?? 0) > 0);
 
 export function playerHead(p: PlayerPage, ctx: HeadContext): HeadMeta {
   const canonical = abs(ctx, playerPath(p.slug));
@@ -88,7 +97,7 @@ export function playerHead(p: PlayerPage, ctx: HeadContext): HeadMeta {
   return {
     title: `${p.name}${team ? ` - ${teamTitle(team)}` : ''} Stats${SUFFIX}`,
     description, canonical,
-    robots: p.noindex || appearances(p) === 0 ? NOINDEX : null,
+    robots: p.noindex || appearances(p) === 0 || isThinPlayer(p) ? NOINDEX : null,
     ogType: 'profile', image: ogCard(ctx, playerPath(p.slug)),
     jsonLd: [person, breadcrumbs(ctx, crumbs)],
   };

@@ -6,6 +6,7 @@ import type { Db } from '../db/client.js';
 import { selectAll, selectRange } from '../db/client.js';
 import { firstLast, goalMinute, kickoffTbd } from '../ui/queries.js';
 import type { BoxLine, ConferencePage, ConferenceRef, EntityKind, Gender, HomePage, MatchEvent, MatchPage, PlayerPage, Poll, RankingsPage, SeoData, SitemapEntry, StandingRow, TeamLine, TeamPage, TeamRef, TeamsIndexPage } from './types.js';
+import { MIN_INDEX_GAMES } from './head.js';
 import { classLabel, conferencePath, displayName, playerPath, matchPath, teamPath } from './util.js';
 
 /** Fall season in progress: July starts the next one (same rule as /api/meta). */
@@ -41,7 +42,8 @@ export class DbSeoData implements SeoData {
     if (!p) return null;
     const seasonRows = await selectAll<any>(db, 'college_program_seasons', 'season,division,ncaa_member,conference_id,college_conferences(name,ncaa_seo,short_name,division)', (q) => q.eq('program_id', p.id).order('season', { ascending: false }));
     const current = this.currentSeason();
-    const s = season ?? (seasonRows.some((r) => r.season === current) || !seasonRows.length ? current : seasonRows[0].season);
+    const defaultSeason = seasonRows.some((r) => r.season === current) || !seasonRows.length ? current : seasonRows[0].season;
+    const s = season ?? defaultSeason;
     const ps = seasonRows.find((r) => r.season === s) ?? null;
     const [coaches, tss, standing, polls, rosterRows, games] = await Promise.all([
       selectAll<any>(db, 'college_coach_seasons', 'title,is_head,college_coaches(name)', (q) => q.eq('program_id', p.id).eq('season', s)),
@@ -57,7 +59,7 @@ export class DbSeoData implements SeoData {
     const poll = ((polls as any).data ?? []).find((r: any) => !String(r.label ?? '').includes('(RV)')) ?? null;
     return {
       id: p.id, name: p.name, school_name: p.college_schools?.name ?? null, school_long_name: p.college_schools?.long_name ?? null, school_seo: p.school_seo, gender: p.gender,
-      season: s, seasons: seasonRows.map((r) => r.season), member: ps ? ps.ncaa_member !== false : false,
+      season: s, default_season: defaultSeason, seasons: seasonRows.map((r) => r.season), member: ps ? ps.ncaa_member !== false : false,
       division: ps?.division ?? null, conference: confRef(ps?.college_conferences),
       logo: p.college_schools?.logo_svg_url ?? null, athletics_url: p.college_schools?.athletics_url ?? null,
       coaches: coaches.filter((c) => c.college_coaches?.name).map((c) => ({ name: c.college_coaches.name, title: c.title ?? null, is_head: !!c.is_head })).sort((a, b) => Number(b.is_head) - Number(a.is_head)),
@@ -294,8 +296,10 @@ export class DbSeoData implements SeoData {
   }
 
   private gamesQuery(season: number, head = false) {
-    return this.db.from('college_games').select('slug,updated_at', head ? { count: 'exact', head: true } : undefined)
-      .eq('season', season).not('slug', 'is', null).in('status', ['final', 'live']); // unplayed games are noindex (head.ts isUnplayed)
+    // Unplayed games are noindex (head.ts isUnplayed), and so is a final with only its score (isThinMatch): a game
+    // is listed once it has team stats, the first part of a box score we read.
+    return this.db.from('college_games').select('slug,updated_at,college_game_team_stats!inner(game_id)', head ? { count: 'exact', head: true } : undefined)
+      .eq('season', season).not('slug', 'is', null).in('status', ['final', 'live']);
   }
   async countMatches(season: number): Promise<number> {
     const { count, error } = await this.gamesQuery(season, true);
@@ -307,10 +311,14 @@ export class DbSeoData implements SeoData {
     return rows.map((r) => ({ path: matchPath(r.slug), lastmod: r.updated_at ?? null }));
   }
 
-  // Players with at least one appearance that season, never suppressed or noindex ones.
+  // Players who that season played MIN_INDEX_GAMES games or scored or assisted (head.ts isThinPlayer, one season of
+  // it: a player can reach the mark over two seasons and be indexed without being listed), never suppressed or
+  // noindex ones.
   private playersQuery(season: number, head = false) {
     return this.db.from('college_player_seasons').select('id,updated_at,college_players!inner(slug,updated_at),college_player_season_stats!inner(gp)', head ? { count: 'exact', head: true } : undefined)
-      .eq('season', season).gt('college_player_season_stats.gp', 0).eq('college_players.suppress', false).eq('college_players.noindex', false).not('college_players.slug', 'is', null);
+      .eq('season', season).gt('college_player_season_stats.gp', 0)
+      .or(`gp.gte.${MIN_INDEX_GAMES},goals.gt.0,assists.gt.0`, { referencedTable: 'college_player_season_stats' })
+      .eq('college_players.suppress', false).eq('college_players.noindex', false).not('college_players.slug', 'is', null);
   }
   async countPlayers(season: number): Promise<number> {
     const { count, error } = await this.playersQuery(season, true);

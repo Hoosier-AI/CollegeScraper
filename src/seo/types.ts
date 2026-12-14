@@ -28,6 +28,8 @@ export interface TeamGame {
 export interface TeamPage {
   id: string; name: string; school_name: string | null; school_long_name: string | null; school_seo: string; gender: Gender;
   season: number; seasons: number[];
+  /** The season the address without ?season= shows: the current one, or a program's last (Houston Baptist, 2024). */
+  default_season?: number;
   /** An NCAA member this season (non-members only appear as opponents and are not indexed). */
   member: boolean;
   division: string | null; conference: ConferenceRef | null;
