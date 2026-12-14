@@ -98,6 +98,20 @@ export async function orderKeys(db: Db, table: string): Promise<string[] | null>
 /** Tests: forget the cached keys. */
 export function resetOrderKeys(): void { keyMap = null; unkeyed.clear(); }
 
+/** A slice [offset, offset + limit) of an ordered query, paged 1000 rows at a time (PostgREST's cap). A bare
+ *  `.range(offset, offset + 39_999)` returns 1,000 rows: the pro sitemaps listed 1,000 URLs a file that way. */
+export async function selectRange<T>(build: () => any, offset: number, limit: number, what: string): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = offset; from < offset + limit; from += 1000) {
+    const to = Math.min(from + 999, offset + limit - 1);
+    const { data, error } = await build().range(from, to);
+    if (error) throw new Error(`${what}: ${error.message}`);
+    out.push(...((data ?? []) as T[]));
+    if (!data || data.length < to - from + 1) break;
+  }
+  return out;
+}
+
 /** selectAll for `column IN (values)`, a few hundred values a request: a long list in one request makes the URL too
  *  long and PostgREST answers "Bad Request" (thousands of player ids, hundreds of school slugs). */
 export async function selectIn<T>(db: Db, table: string, columns: string, column: string, values: (string | number)[], apply?: (q: any) => any, chunk = 200): Promise<T[]> {

@@ -1,10 +1,11 @@
 // What the /pro server-rendered pages and the pro sitemaps read. The page models come straight from
 // src/pro/queries.ts (the same reads the app's /api/pro routes use); the sitemap lists only indexable pages.
 import type { Db } from '../../db/client.js';
-import { selectAll } from '../../db/client.js';
+import { selectAll, selectRange } from '../../db/client.js';
 import * as Q from '../../pro/queries.js';
 import type { SitemapEntry } from '../types.js';
 import { proPaths } from './pages.js';
+import { SITEMAP_LEAGUE_IDS, firstSitemapSeason } from './scope.js';
 
 export interface ProSeoData {
   home(date: string): ReturnType<typeof Q.home>;
@@ -33,9 +34,53 @@ export interface ProSeoData {
 }
 
 const yearRange = (y: number) => ({ from: `${y}-01-01T00:00:00Z`, to: `${y + 1}-01-01T00:00:00Z` });
+const LIST_TTL_MS = 6 * 3600_000;
+
+type Row = { id: number; slug: string | null; updated_at: string | null };
 
 export class DbProSeoData implements ProSeoData {
-  constructor(private db: Db) {}
+  constructor(private db: Db, private now: () => Date = () => new Date()) {}
+  private lists = new Map<string, { at: number; rows: Promise<SitemapEntry[]> }>();
+
+  /** One scoped list (teams / players), built once per LIST_TTL_MS: count and every file read the same rows. */
+  private list(key: string, build: () => Promise<SitemapEntry[]>): Promise<SitemapEntry[]> {
+    const hit = this.lists.get(key);
+    if (hit && Date.now() - hit.at < LIST_TTL_MS) return hit.rows;
+    const rows = build().catch((e) => { this.lists.delete(key); throw e; });
+    this.lists.set(key, { at: Date.now(), rows });
+    return rows;
+  }
+
+  /** Rows of `table` for these ids, 500 ids a request, one request at a time (the stats DB is shared). */
+  private async byIds(table: string, ids: number[], apply: (q: any) => any): Promise<Row[]> {
+    const out: Row[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const { data, error } = await apply(this.db.from(table).select('id,slug,updated_at').in('id', ids.slice(i, i + 500)));
+      if (error) throw new Error(`sitemap ${table}: ${error.message}`);
+      out.push(...((data ?? []) as Row[]));
+    }
+    return out.filter((r) => r.slug).sort((a, b) => a.id - b.id);
+  }
+
+  private scopedTeams(): Promise<SitemapEntry[]> {
+    return this.list('teams', async () => {
+      const links = await selectAll<{ team_id: number }>(this.db, 'pro_league_teams', 'team_id', (q) => q.in('league_id', SITEMAP_LEAGUE_IDS).gte('season', firstSitemapSeason(this.now())));
+      const ids = [...new Set(links.map((l) => l.team_id))];
+      const rows = await this.byIds('pro_teams', ids, (q) => q.not('profile_synced_at', 'is', null));
+      return rows.map((r) => ({ path: proPaths.team(r.slug!), lastmod: r.updated_at }));
+    });
+  }
+
+  private scopedPlayers(): Promise<SitemapEntry[]> {
+    return this.list('players', async () => {
+      const lines = await selectAll<{ player_id: number }>(this.db, 'pro_player_season_stats', 'player_id', (q) => q.in('league_id', SITEMAP_LEAGUE_IDS).gte('season', firstSitemapSeason(this.now())).gt('apps', 0));
+      const ids = [...new Set(lines.map((l) => l.player_id))];
+      // Same rule as the page's robots tag: indexable (nightly) and not hand-marked noindex.
+      const rows = await this.byIds('pro_players', ids, (q) => q.eq('indexable', true).eq('noindex', false));
+      return rows.map((r) => ({ path: proPaths.player(r.slug!), lastmod: r.updated_at }));
+    });
+  }
+
   home(date: string) { return Q.home(this.db, date); }
   leagues() { return Q.leagues(this.db); }
   league(slug: string, season: number | null) { return Q.league(this.db, slug, season); }
@@ -58,44 +103,33 @@ export class DbProSeoData implements ProSeoData {
     const rows = await selectAll<{ slug: string }>(this.db, 'pro_leagues', 'slug', (q) => q.eq('enabled', true).eq('scope', 'club').not('slug', 'is', null).order('priority'));
     return rows.map((r) => ({ path: proPaths.league(r.slug) }));
   }
-  /** Clubs with a season record (they have played): the rest are noindex. */
-  async countTeams(): Promise<number> {
-    const { count } = await this.db.from('pro_teams').select('id', { count: 'exact', head: true }).not('profile_synced_at', 'is', null);
-    return count ?? 0;
-  }
-  async teams(offset: number, limit: number): Promise<SitemapEntry[]> {
-    const { data, error } = await this.db.from('pro_teams').select('slug').not('profile_synced_at', 'is', null).order('id').range(offset, offset + limit - 1);
-    if (error) throw new Error(error.message);
-    return ((data ?? []) as { slug: string }[]).map((r) => ({ path: proPaths.team(r.slug) }));
-  }
+  // Teams, matches and players in the sitemaps: only SITEMAP_LEAGUES over the last few seasons (scope.ts), and of
+  // those only pages the page itself leaves indexable (a played club, a final with detail, an indexable player).
+  async countTeams(): Promise<number> { return (await this.scopedTeams()).length; }
+  async teams(offset: number, limit: number): Promise<SitemapEntry[]> { return (await this.scopedTeams()).slice(offset, offset + limit); }
   async matchYears(): Promise<number[]> {
-    const { data } = await this.db.from('pro_fixtures').select('kickoff').eq('status', 'final').not('detail_fetched_at', 'is', null).order('kickoff', { ascending: true }).limit(1);
-    const first = (data as { kickoff: string }[] | null)?.[0]?.kickoff;
-    if (!first) return [];
     const out: number[] = [];
-    for (let y = new Date().getUTCFullYear(); y >= Number(first.slice(0, 4)); y -= 1) out.push(y);
+    for (let y = this.now().getUTCFullYear(); y >= firstSitemapSeason(this.now()); y -= 1) out.push(y);
     return out;
+  }
+  private finals(year: number, head = false) {
+    const r = yearRange(year);
+    return this.db.from('pro_fixtures').select('slug,updated_at', head ? { count: 'exact', head: true } : undefined)
+      .in('league_id', SITEMAP_LEAGUE_IDS).eq('status', 'final').not('detail_fetched_at', 'is', null).not('slug', 'is', null)
+      .gte('kickoff', r.from).lt('kickoff', r.to);
   }
   /** Finals with detail only: score-only finals and unplayed matches are noindex. */
   async countMatches(year: number): Promise<number> {
-    const r = yearRange(year);
-    const { count } = await this.db.from('pro_fixtures').select('id', { count: 'exact', head: true }).eq('status', 'final').not('detail_fetched_at', 'is', null).gte('kickoff', r.from).lt('kickoff', r.to);
+    if (year < firstSitemapSeason(this.now())) return 0;
+    const { count, error } = await this.finals(year, true);
+    if (error) throw new Error(`count pro matches: ${error.message}`);
     return count ?? 0;
   }
   async matches(year: number, offset: number, limit: number): Promise<SitemapEntry[]> {
-    const r = yearRange(year);
-    const { data, error } = await this.db.from('pro_fixtures').select('slug').eq('status', 'final').not('detail_fetched_at', 'is', null).gte('kickoff', r.from).lt('kickoff', r.to).order('id').range(offset, offset + limit - 1);
-    if (error) throw new Error(error.message);
-    return ((data ?? []) as { slug: string }[]).map((x) => ({ path: proPaths.match(x.slug) }));
+    if (year < firstSitemapSeason(this.now())) return [];
+    const rows = await selectRange<{ slug: string; updated_at: string | null }>(() => this.finals(year).order('id'), offset, limit, 'sitemap pro matches');
+    return rows.map((x) => ({ path: proPaths.match(x.slug), lastmod: x.updated_at }));
   }
-  /** Players who have played lately or are in a squad (pro_players.indexable, nightly); the rest stay out. */
-  async countPlayers(): Promise<number> {
-    const { count } = await this.db.from('pro_players').select('id', { count: 'exact', head: true }).eq('indexable', true).eq('noindex', false);
-    return count ?? 0;
-  }
-  async players(offset: number, limit: number): Promise<SitemapEntry[]> {
-    const { data, error } = await this.db.from('pro_players').select('slug').eq('indexable', true).eq('noindex', false).order('id').range(offset, offset + limit - 1);
-    if (error) throw new Error(error.message);
-    return ((data ?? []) as { slug: string }[]).map((x) => ({ path: proPaths.player(x.slug) }));
-  }
+  async countPlayers(): Promise<number> { return (await this.scopedPlayers()).length; }
+  async players(offset: number, limit: number): Promise<SitemapEntry[]> { return (await this.scopedPlayers()).slice(offset, offset + limit); }
 }

@@ -3,7 +3,7 @@
 // scores and events withhold their names, their profiles are 404. Needs migration 129 (slugs, noindex).
 import { publicHonor } from '../college/bioText.js';
 import type { Db } from '../db/client.js';
-import { selectAll } from '../db/client.js';
+import { selectAll, selectRange } from '../db/client.js';
 import { firstLast, goalMinute, kickoffTbd } from '../ui/queries.js';
 import type { BoxLine, ConferencePage, ConferenceRef, EntityKind, Gender, HomePage, MatchEvent, MatchPage, PlayerPage, Poll, RankingsPage, SeoData, SitemapEntry, StandingRow, TeamLine, TeamPage, TeamRef, TeamsIndexPage } from './types.js';
 import { classLabel, conferencePath, displayName, playerPath, matchPath, teamPath } from './util.js';
@@ -26,19 +26,6 @@ const chunks = <T>(xs: T[], n = 100): T[][] => { const out: T[][] = []; for (let
 async function selectIn<T>(db: Db, table: string, cols: string, column: string, ids: string[], apply?: (q: any) => any): Promise<T[]> {
   const out: T[] = [];
   for (const c of chunks([...new Set(ids)])) out.push(...await selectAll<T>(db, table, cols, (q) => { q = q.in(column, c); return apply ? apply(q) : q; }));
-  return out;
-}
-
-/** A slice [offset, offset + limit) of an ordered query, paged 1000 rows at a time (PostgREST's cap). */
-async function selectRange<T>(build: () => any, offset: number, limit: number, what: string): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = offset; from < offset + limit; from += 1000) {
-    const to = Math.min(from + 999, offset + limit - 1);
-    const { data, error } = await build().range(from, to);
-    if (error) throw new Error(`${what}: ${error.message}`);
-    out.push(...((data ?? []) as T[]));
-    if (!data || data.length < to - from + 1) break;
-  }
   return out;
 }
 
