@@ -9,6 +9,19 @@ import type { BoxLine, ConferencePage, ConferenceRef, EntityKind, Gender, HomePa
 import { MIN_INDEX_GAMES } from './head.js';
 import { classLabel, conferencePath, displayName, playerPath, matchPath, teamPath } from './util.js';
 
+/** The season a team's plain address (no ?season=) shows: the current one if the program has it, else its latest. */
+export function plainSeason(rows: readonly { season: number }[], current: number): number {
+  if (!rows.length || rows.some((r) => r.season === current)) return current;
+  return rows.reduce((a, r) => Math.max(a, r.season), -Infinity);
+}
+
+/** Same rule as the team page's robots tag (head.ts: noindex unless member): is that season an NCAA one? */
+export function indexableAtPlainAddress(rows: readonly { season: number; ncaa_member: boolean | null }[], current: number): boolean {
+  const s = plainSeason(rows, current);
+  const row = rows.find((r) => r.season === s);
+  return row ? row.ncaa_member !== false : false;
+}
+
 /** Fall season in progress: July starts the next one (same rule as /api/meta). */
 export function seasonFor(now = new Date()): number {
   return now.getUTCMonth() + 1 >= 7 ? now.getUTCFullYear() : now.getUTCFullYear() - 1;
@@ -42,7 +55,7 @@ export class DbSeoData implements SeoData {
     if (!p) return null;
     const seasonRows = await selectAll<any>(db, 'college_program_seasons', 'season,division,ncaa_member,conference_id,college_conferences(name,ncaa_seo,short_name,division)', (q) => q.eq('program_id', p.id).order('season', { ascending: false }));
     const current = this.currentSeason();
-    const defaultSeason = seasonRows.some((r) => r.season === current) || !seasonRows.length ? current : seasonRows[0].season;
+    const defaultSeason = plainSeason(seasonRows, current);
     const s = season ?? defaultSeason;
     const ps = seasonRows.find((r) => r.season === s) ?? null;
     const [coaches, tss, standing, polls, rosterRows, games] = await Promise.all([
@@ -279,10 +292,17 @@ export class DbSeoData implements SeoData {
       selectAll<any>(this.db, 'college_program_seasons', 'program_id,college_programs!inner(school_seo,gender,updated_at)', (q) => q.eq('ncaa_member', true).order('program_id')),
       selectAll<any>(this.db, 'college_team_season_stats', 'program_id,computed_at', (q) => q.eq('season', cur)),
     ]);
+    // List a program only when the page at its plain address is indexable: the season that address shows
+    // (plainSeason, as team() picks it) must be an NCAA season. A school that left the NCAA was a member once,
+    // but its page now shows a non-member season with noindex (2 such pages were in the sitemap, 2026-12-15).
+    const seasons = await selectIn<any>(this.db, 'college_program_seasons', 'program_id,season,ncaa_member', 'program_id', [...new Set(rows.map((r) => r.program_id))], (q) => q.order('program_id').order('season', { ascending: false }));
+    const byProgram = new Map<string, { season: number; ncaa_member: boolean | null }[]>();
+    for (const r of seasons) (byProgram.get(r.program_id) ?? byProgram.set(r.program_id, []).get(r.program_id)!).push(r);
     const computed = new Map(stats.map((s) => [s.program_id, s.computed_at]));
     const seen = new Map<string, SitemapEntry>();
     for (const r of rows) {
       const t = r.college_programs; if (!t?.school_seo || seen.has(r.program_id)) continue;
+      if (!indexableAtPlainAddress(byProgram.get(r.program_id) ?? [], cur)) continue;
       const a = computed.get(r.program_id), b = t.updated_at;
       seen.set(r.program_id, { path: teamPath({ school_seo: t.school_seo, gender: t.gender === 'w' ? 'w' : 'm' }), lastmod: a && (!b || a > b) ? a : b ?? null });
     }
