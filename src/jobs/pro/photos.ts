@@ -1,18 +1,26 @@
-// pro-photos (2026-12): a real headshot for every pro player we show, in the order Evan set: the club's own roster
-// photo first (club sites: MLS and their Next Pro and NWSL sections in src/sources/clubs/mls.ts, NWSL in nwsl.ts,
-// USL Championship, League One and Super League in usl.ts (Forward Madison through its site's roster records), Denver
-// Summit's schema.org cards in schemaPeople.ts, Liga MX Femenil clubs in ligamxf.ts; Evan allowed reading club pages on 2026-11-30; the league
-// sites themselves stay off limits), then Wikidata's portrait (P18, a Wikimedia Commons file; no credit line by policy, 2026-11-16),
-// then the provider's 150 px photo when it is a real face. The provider's grey silhouette (one file for every player
-// without a photo) is cleared, so the site and Plaibook draw initials instead of a grey ghost.
+// pro-photos (2026-12): a real headshot for every pro player we show, and since 2026-12-19 one look per team (Evan:
+// "one consistent picture for everyone on their team; a player without that picture can use another one").
+//
+// Collect: for each due player, every source we may use, each kept in its own column (migration 218):
+//   - the club's own roster photo (club sites: MLS and their Next Pro and NWSL sections in src/sources/clubs/mls.ts, NWSL
+//     in nwsl.ts, USL Championship, League One and Super League in usl.ts (Forward Madison through its site's roster
+//     records), Denver Summit's schema.org cards in schemaPeople.ts, Liga MX Femenil clubs in ligamxf.ts; Evan allowed
+//     reading club pages on 2026-11-30; the league sites themselves stay off limits) → photo_club (any size the judge
+//     passes: a small club photo still matches its team),
+//   - Wikidata's portrait (P18, a Wikimedia Commons file; no credit line by policy, 2026-11-16) → photo_commons (400 px+),
+//   - the provider's 150 px photo, judged: photo_provider_px when it is a face, NULL for the grey silhouette.
+// Choose (every run, DB only; `choose_only` runs just this): each US-scene team's look (src/photos/teamLook.ts: the
+// club page when the team has one, else the provider's studio headshots) and each player's photo = the look of their
+// home team when they have it, else club → provider → Commons. A player with nothing keeps no photo (initials).
 //
 // Who: the players in the current squads of the US scene's leagues (MLS, NWSL, USL, MLS Next Pro, Super League), the
 // least recently checked first, `limit` a run (nightly; 1,200 takes about four hours at a request a second per host,
 // so the US scene's 6,200 players are covered in a week and re-checked monthly). Minors (under 18 by the provider's birth date) are never
-// looked up: they keep what the provider gives and the site's own minor rule. `photo_blocked` rows are left alone.
+// looked up: they keep what the provider gives and the site's own minor rule. `photo_blocked` rows and submitted
+// photos are left alone.
 // params: { limit?: number (1200), league?: number, player?: number, force?: boolean, recheck_days?: number (30),
 //   club_pages?: boolean (also every player without a club photo on a club whose roster page we read, however recently
-//   checked: the one-off run after a club page is added) }
+//   checked: the one-off run after a club page is added), choose_only?: boolean (skip collecting) }
 import { registerJob, type JobContext } from '../runner.js';
 import { makeFetcher } from '../fetcher.js';
 import { selectAll, selectIn } from '../../db/client.js';
@@ -26,8 +34,12 @@ import { NWSL_SITES, parseNamedImages } from '../../sources/clubs/nwsl.js';
 import { NAMED_SITES, SE_API_SITES, USL_SITES, parseSecRosterJson, parseSportsEngineRoster, secRosterApiUrl } from '../../sources/clubs/usl.js';
 import { PERSON_SITES, parsePersonCards } from '../../sources/clubs/schemaPeople.js';
 import { LIGAMXF_SITES } from '../../sources/clubs/ligamxf.js';
+import { pickPhoto } from '../../photos/teamLook.js';
+import { candidatesOf, hasClubPage, loadTeamLooks } from './photoLooks.js';
 
-interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
+export { hasClubPage };
+
+interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_club: string | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
 
 /** Commons file name → the file at `width` px (Special:FilePath redirects to upload.wikimedia.org). */
 export const commonsUrl = (file: string, width = 1024) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file.replace(/^File:/i, '').replace(/ /g, '_'))}?width=${width}`;
@@ -50,10 +62,14 @@ async function portraitFiles(f: ReturnType<typeof makeFetcher>, qids: string[]):
   return out;
 }
 
-/** A club whose own roster page we read for photos. */
-export const hasClubPage = (teamId: number): boolean => !!(MLS_SITES[teamId] || NWSL_SITES[teamId] || NAMED_SITES[teamId] || USL_SITES[teamId] || SE_API_SITES[teamId] || PERSON_SITES[teamId] || LIGAMXF_SITES[teamId]);
-
 export async function proPhotos(ctx: JobContext): Promise<void> {
+  if (!ctx.params.choose_only) await collect(ctx);
+  if (await ctx.cancelled()) return;
+  await chooseTeamLooks(ctx);
+}
+
+/** Every source's photo for the due players (see the header). Writes candidates only, never `photo`. */
+async function collect(ctx: JobContext): Promise<void> {
   const db = ctx.db;
   const f = makeFetcher(db);
   const limit = Math.max(1, Math.min(5000, Number(ctx.params.limit) || 1200));
@@ -78,10 +94,10 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
   }
   ctx.inc('candidates', ids.length);
   if (!ids.length) return;
-  const players = (await selectIn<PlayerRow>(db, 'pro_players', 'id,display_name,first_name,last_name,photo,photo_provider,photo_source,photo_px,photo_checked_at,photo_blocked,wikidata_qid,birth_date', 'id', ids))
+  const players = (await selectIn<PlayerRow>(db, 'pro_players', 'id,display_name,first_name,last_name,photo,photo_provider,photo_source,photo_px,photo_club,photo_checked_at,photo_blocked,wikidata_qid,birth_date', 'id', ids))
     .filter((p) => !p.photo_blocked)
     .filter((p) => ctx.params.force || !p.photo_checked_at || Date.now() - Date.parse(p.photo_checked_at) > recheckMs
-      || (!!ctx.params.club_pages && p.photo_source !== 'club' && (teamsOf.get(p.id) ?? []).some(hasClubPage)))
+      || (!!ctx.params.club_pages && !p.photo_club && (teamsOf.get(p.id) ?? []).some(hasClubPage)))
     // Never checked first, then the oldest check; a player with no photo at all before one with the provider's.
     .sort((a, b) => (a.photo_checked_at ?? '').localeCompare(b.photo_checked_at ?? '') || Number(!!a.photo) - Number(!!b.photo))
     .slice(0, limit);
@@ -122,71 +138,79 @@ export async function proPhotos(ctx: JobContext): Promise<void> {
   for (const p of todo) {
     if (await ctx.cancelled()) return;
     const patch: Record<string, unknown> = { photo_checked_at: now };
-    let settled = false;
-    // A club photo under 400 px is held, not stored: it is used only if the player ends the run with no photo at all
-    // (Evan, 2026-12-08; Monterrey's 230 px cards are still sharper than the provider's 150 px).
-    let heldClub: Buffer | null = null;
-    // 0. The club's own roster photo, cropped around the face and stored like a Commons one.
+    // 0. The club's own roster photo, cropped around the face: the best one over the player's teams (a 400 px+ photo
+    // before a smaller one). Cleared when a page we read no longer has the player (moved on, released).
+    let best: { bytes: Buffer; good: boolean } | null = null, pagesRead = 0;
     for (const teamId of teamsOf.get(p.id) ?? []) {
-      if (settled) break;
+      if (best?.good) break;
       const cards = await rosterFor(teamId);
       if (!cards) continue;
+      pagesRead += 1;
       const card = matchCard(cards, { display_name: p.display_name, first_name: p.first_name, last_name: p.last_name, number: numberOf.get(p.id) ?? null });
       if (!card) { ctx.inc('club_no_card'); continue; }
       try {
         const url = /^https?:\/\//.test(card.asset) ? card.asset : squareUrl(card.asset);
         const bytes = await trimCardFrame(url, (await f.getBytes(url, { maxBytes: 12_000_000 })).bytes);
         const j = await judge(bytes);
-        if (j.ok && j.grade === 'good') {
-          const stored = await storeHeadshot(db, 'pro', p.id, bytes);
-          Object.assign(patch, { photo: stored.url, photo_source: 'club', photo_px: stored.px });
-          settled = true; ctx.inc('club_stored');
-        } else if (j.ok) { heldClub ??= bytes; ctx.inc('club_low_held'); } else ctx.inc(`club_${j.reason}`);
+        if (j.ok) { if (!best || (j.grade === 'good' && !best.good)) best = { bytes, good: j.grade === 'good' }; }
+        else ctx.inc(`club_${j.reason}`);
       } catch (err) { ctx.inc(err instanceof HttpError && err.status === 404 ? 'club_missing' : 'club_error'); }
     }
+    if (best) {
+      try {
+        const stored = await storeHeadshot(db, 'pro', p.id, best.bytes, 'club');
+        Object.assign(patch, { photo_club: stored.url, photo_club_px: stored.px });
+        ctx.inc(best.good ? 'club_stored' : 'club_low_stored');
+      } catch { ctx.inc('club_error'); }
+    } else if (pagesRead && p.photo_club) { Object.assign(patch, { photo_club: null, photo_club_px: null }); ctx.inc('club_cleared'); }
     // 1. Wikidata's portrait, stored in our bucket at 512 px (and 1024 px) when it is a good headshot.
     const file = p.wikidata_qid ? portraits.get(p.wikidata_qid) : undefined;
-    // A small club photo (under 400 px) gives way to a good portrait.
-    if (file && !settled && (p.photo_source !== 'club' || (p.photo_px ?? 0) < 400)) {
+    if (file) {
       try {
         const r = await f.getBytes(commonsUrl(file), { documentedApi: true, maxBytes: 12_000_000 });
         const j = await judge(r.bytes, { allowLow: false });
         if (j.ok) {
-          const stored = await storeHeadshot(db, 'pro', p.id, r.bytes);
-          Object.assign(patch, { photo: stored.url, photo_source: 'commons', photo_px: stored.px });
-          settled = true; ctx.inc('commons_stored');
+          const stored = await storeHeadshot(db, 'pro', p.id, r.bytes, 'commons');
+          Object.assign(patch, { photo_commons: stored.url, photo_commons_px: stored.px });
+          ctx.inc('commons_stored');
         } else ctx.inc(`commons_${j.reason}`);
       } catch (err) { ctx.inc(err instanceof HttpError && err.status === 404 ? 'commons_missing' : 'commons_error'); }
     }
-    // 2. The provider's photo: kept when it is a face, cleared when it is the silhouette.
-    if (!settled) {
-      const provider = p.photo_provider ?? (p.photo_source == null || p.photo_source === 'provider' ? p.photo : null);
-      if (provider && /^https?:\/\//.test(provider)) {
-        try {
-          const r = await f.getBytes(provider, { documentedApi: true, maxBytes: 2_000_000 });
-          const j = await judge(r.bytes);
-          if (j.ok) {
-            // A better photo we stored earlier stays; the provider's only fills an empty or provider-sourced slot.
-            if (!p.photo_source || p.photo_source === 'provider') Object.assign(patch, { photo: provider, photo_source: 'provider', photo_px: Math.min(j.width, j.height) });
-            ctx.inc('provider_kept');
-          } else if (j.reason === 'silhouette') {
-            if (!p.photo_source || p.photo_source === 'provider') Object.assign(patch, { photo: null, photo_source: null, photo_px: null });
-            ctx.inc('silhouettes_cleared');
-          } else ctx.inc(`provider_${j.reason}`);
-          patch.photo_provider = provider;
-        } catch { ctx.inc('provider_error'); }
-      } else ctx.inc('no_source');
-    }
-    // 3. The held small club photo, only when nothing above left the player a photo.
-    if (heldClub && !settled && !('photo' in patch ? patch.photo : p.photo)) {
+    // 2. The provider's photo: its size recorded when it is a face, NULL when it is the silhouette.
+    const provider = p.photo_provider ?? (p.photo_source == null || p.photo_source === 'provider' ? p.photo : null);
+    if (provider && /^https?:\/\//.test(provider)) {
       try {
-        const stored = await storeHeadshot(db, 'pro', p.id, heldClub);
-        Object.assign(patch, { photo: stored.url, photo_source: 'club', photo_px: stored.px });
-        ctx.inc('club_low_stored');
-      } catch { ctx.inc('club_error'); }
-    }
+        const r = await f.getBytes(provider, { documentedApi: true, maxBytes: 2_000_000 });
+        const j = await judge(r.bytes);
+        if (j.ok) { patch.photo_provider_px = Math.min(j.width, j.height); ctx.inc('provider_face'); }
+        else { patch.photo_provider_px = null; ctx.inc(j.reason === 'silhouette' ? 'provider_silhouette' : `provider_${j.reason}`); }
+        patch.photo_provider = provider;
+        // The silhouette is never served: the choose step only picks a judged face.
+        if (!j.ok && j.reason === 'silhouette' && p.photo === provider) Object.assign(patch, { photo: null, photo_source: null, photo_px: null });
+      } catch { ctx.inc('provider_error'); }
+    } else ctx.inc('no_provider');
     const { error } = await db.from('pro_players').update(patch).eq('id', p.id);
     if (error) ctx.inc('update_errors');
+  }
+}
+
+/** Each US-scene team's look, and every player's photo from it (DB only). Only changed rows are written. Minors,
+ *  blocked rows, submitted photos and players the collect step has not seen yet are left as they are; a player
+ *  whose pick is nothing keeps what they have (the collect step clears a silhouette itself). */
+export async function chooseTeamLooks(ctx: JobContext): Promise<void> {
+  const db = ctx.db;
+  const t = await loadTeamLooks(db);
+  for (const l of t.look.values()) ctx.inc(`look_${l ?? 'none'}`);
+  for (const [id, p] of t.players) {
+    if (p.photo_blocked || isMinor(p.birth_date) || p.photo_source === 'submitted' || !p.photo_checked_at) continue;
+    const team = t.home.get(id);
+    const look = team != null ? t.look.get(team) ?? null : null;
+    const pick = pickPhoto(candidatesOf(p), look);
+    if (!pick.photo) continue;
+    ctx.inc(pick.source === look ? 'player_on_look' : `player_fallback_${pick.source}`);
+    if (pick.photo === p.photo && pick.source === p.photo_source && (pick.px ?? null) === (p.photo_px ?? null)) continue;
+    const { error } = await db.from('pro_players').update({ photo: pick.photo, photo_source: pick.source, photo_px: pick.px }).eq('id', id);
+    if (error) ctx.inc('update_errors'); else ctx.inc('photo_switched');
   }
 }
 

@@ -83,18 +83,20 @@ export async function squareJpeg(buf: Buffer, side: number): Promise<{ jpeg: Buf
 
 const publicUrl = (db: Db, path: string) => db.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
 
-/** Write `<area>/<id>.jpg` (and `@2x` when the source is big enough) and return the public addresses. A cache
- *  buster (the stored size) is added to the URL so a replaced photo shows at once through the CDN. */
-export async function storeHeadshot(db: Db, area: 'pro' | 'college', id: string | number, buf: Buffer): Promise<Stored> {
+/** Write `<area>/<id>.jpg` (or `<area>/<id>-<variant>.jpg`: pro keeps its club and Commons photos side by side, so
+ *  each team can show one look, 2026-12-19) and `@2x` when the source is big enough, and return the public addresses.
+ *  A cache buster (the stored size) is added to the URL so a replaced photo shows at once through the CDN. */
+export async function storeHeadshot(db: Db, area: 'pro' | 'college', id: string | number, buf: Buffer, variant?: 'club' | 'commons'): Promise<Stored> {
   const one = await squareJpeg(buf, SIDE);
-  const path = `${area}/${id}.jpg`;
+  const base = variant ? `${area}/${id}-${variant}` : `${area}/${id}`;
+  const path = `${base}.jpg`;
   const up = await db.storage.from(PHOTO_BUCKET).upload(path, one.jpeg, { contentType: 'image/jpeg', upsert: true, cacheControl: '86400' });
   if (up.error) throw new Error(`photo upload ${path}: ${up.error.message}`);
   let url2x: string | null = null;
   if (one.px >= SIDE) {
     const two = await squareJpeg(buf, SIDE_2X);
     if (two.px > SIDE) {
-      const p2 = `${area}/${id}@2x.jpg`;
+      const p2 = `${base}@2x.jpg`;
       const r = await db.storage.from(PHOTO_BUCKET).upload(p2, two.jpeg, { contentType: 'image/jpeg', upsert: true, cacheControl: '86400' });
       if (!r.error) url2x = `${publicUrl(db, p2)}?v=${two.px}`;
     }

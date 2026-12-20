@@ -355,12 +355,19 @@ schedules them. Pro playoffs come from fixtures (`knockoutsNow` in src/pro/queri
 
 ## Player headshots (2026-12)
 
-Pro: `pro-photos` (src/jobs/pro/photos.ts) gives every player in the US scene's current squads the best photo we
-may show: Wikidata's portrait (P18, a Commons file, stored in the public `player-photos` bucket at 512 and 1024 px
-after `src/photos/quality.ts`), else the provider's photo when it is a face; the provider's grey silhouette is
-cleared so initials show. `pro_players.photo` stays the served column (migration 215 adds `photo_provider`,
+Pro: `pro-photos` (src/jobs/pro/photos.ts) gives every player in the US scene's current squads a photo we may show,
+**one look per team** (Evan, 2026-12-19). It collects every source per player into its own column (migration 218):
+the club roster page's photo (`photo_club`), Wikidata's portrait (P18, a Commons file; `photo_commons`), both
+stored in the public `player-photos` bucket at 512 and 1024 px (`pro/<id>-club.jpg`, `pro/<id>-commons.jpg`) after
+`src/photos/quality.ts`, and the provider's photo judged (`photo_provider_px` set when it is a face; the grey
+silhouette is cleared so initials show). Then a choose step (src/jobs/pro/photoLooks.ts + src/photos/teamLook.ts)
+sets each team's look: its club page's photos when the team has a page that covers 40% of the squad (a small club
+photo still beats a sharp Commons one), else the provider's studio headshots, and gives each player their home
+team's look, else club → provider → Commons. A player in several squads follows the first-team league over a
+reserve league over a cup. `pro_players.photo` stays the served column (migration 215 adds `photo_provider`,
 `photo_source`, `photo_px`, `photo_checked_at`, `photo_blocked` and a trigger that keeps a better photo through the
-provider sync's upserts). College: the weekly pass reads every roster and a re-crawl never erases a headshot.
+provider sync's upserts). College: the weekly pass reads every roster and a re-crawl never erases a headshot; a team
+page shows only that school's own roster photos, so it needs no look rule.
 `node scripts/photo-coverage.mjs` prints coverage; the stat audit reports `photo:pro`, `photo:pro-good`,
-`photo:college` and `roster:college:synced`.
+`photo:pro-team-match`, `photo:college` and `roster:college:synced`.
 
