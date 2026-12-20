@@ -152,11 +152,11 @@ async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
   const players = ids.length ? await selectIn<any>(db, 'pro_players', 'id,display_name,photo,photo_source,photo_px,photo_checked_at,birth_date', 'id', ids) : [];
   const adults = players.filter((p) => !isMinor(p.birth_date));
   const real = adults.filter((p) => p.photo && p.photo_checked_at);
-  const good = adults.filter((p) => p.photo && p.photo_checked_at && (p.photo_px ?? 0) >= 400);
   if (adults.length) {
     out.push({ area: 'pro', check_key: 'photo:pro', label: `Headshots: US pro-league players with a real photo (checked, not the silhouette; ${PHOTO_SKIP_NOTE})`, target: 0.82, compared: adults.length, agree: real.length, rate: Math.round((real.length / adults.length) * 1000) / 1000,
       worst: adults.filter((p) => !(p.photo && p.photo_checked_at)).slice(0, 20).map((p) => ({ who: String(p.display_name), ours: 0, theirs: 1 })) });
-    out.push({ area: 'pro', check_key: 'photo:pro-good', label: `Headshots: US pro-league players with a photo of 400 px or more (${PHOTO_SKIP_NOTE})`, target: 0.6, compared: adults.length, agree: good.length, rate: Math.round((good.length / adults.length) * 1000) / 1000, worst: [] });
+    // photo:pro-good (400 px or more, target 60%) was dropped on 2026-12-19 (Evan: "matching matters more"): the
+    // provider's 150 px headshots are the look of every team without a club page.
     // One look per team (Evan, 2026-12-19): of the players with a photo, the share showing their home team's look
     // (club page photos, else the provider's headshots; src/photos/teamLook.ts). The rest are fallbacks.
     const looks = await loadTeamLooks(db);

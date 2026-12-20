@@ -368,6 +368,6 @@ reserve league over a cup. `pro_players.photo` stays the served column (migratio
 `photo_source`, `photo_px`, `photo_checked_at`, `photo_blocked` and a trigger that keeps a better photo through the
 provider sync's upserts). College: the weekly pass reads every roster and a re-crawl never erases a headshot; a team
 page shows only that school's own roster photos, so it needs no look rule.
-`node scripts/photo-coverage.mjs` prints coverage; the stat audit reports `photo:pro`, `photo:pro-good`,
-`photo:pro-team-match`, `photo:college` and `roster:college:synced`.
+`node scripts/photo-coverage.mjs` prints coverage; the stat audit reports `photo:pro`,
+`photo:pro-team-match` (the 400 px check `photo:pro-good` was dropped 2026-12-19), `photo:college` and `roster:college:synced`.
 
