@@ -143,13 +143,13 @@ async function collect(ctx: JobContext): Promise<void> {
     if (await ctx.cancelled()) return;
     const patch: Record<string, unknown> = { photo_checked_at: now };
     // 0. The club's own roster photo, cropped around the face: the best one over the player's teams (a 400 px+ photo
-    // before a smaller one). Cleared when a page we read no longer has the player (moved on, released).
-    let best: { bytes: Buffer; good: boolean } | null = null, pagesRead = 0;
+    // before a smaller one). A club photo we have is never cleared here: a page that comes back partial once (Chicago
+    // Stars, 2026-12-20) must not wipe a squad's photos; a moved player's new club page overwrites it.
+    let best: { bytes: Buffer; good: boolean } | null = null;
     for (const teamId of providerOnly ? [] : teamsOf.get(p.id) ?? []) {
       if (best?.good) break;
       const cards = await rosterFor(teamId);
       if (!cards) continue;
-      pagesRead += 1;
       const card = matchCard(cards, { display_name: p.display_name, first_name: p.first_name, last_name: p.last_name, number: numberOf.get(p.id) ?? null });
       if (!card) { ctx.inc('club_no_card'); continue; }
       try {
@@ -166,7 +166,7 @@ async function collect(ctx: JobContext): Promise<void> {
         Object.assign(patch, { photo_club: stored.url, photo_club_px: stored.px });
         ctx.inc(best.good ? 'club_stored' : 'club_low_stored');
       } catch { ctx.inc('club_error'); }
-    } else if (pagesRead && p.photo_club) { Object.assign(patch, { photo_club: null, photo_club_px: null }); ctx.inc('club_cleared'); }
+    }
     // 1. Wikidata's portrait, stored in our bucket at 512 px (and 1024 px) when it is a good headshot.
     const file = p.wikidata_qid && !providerOnly ? portraits.get(p.wikidata_qid) : undefined;
     if (file) {
