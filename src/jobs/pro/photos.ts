@@ -39,7 +39,7 @@ import { candidatesOf, hasClubPage, loadTeamLooks } from './photoLooks.js';
 
 export { hasClubPage };
 
-interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_source: string | null; photo_px: number | null; photo_club: string | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
+interface PlayerRow { id: number; display_name: string; first_name: string | null; last_name: string | null; number: number | null; photo: string | null; photo_provider: string | null; photo_provider_px: number | null; photo_source: string | null; photo_px: number | null; photo_club: string | null; photo_checked_at: string | null; photo_blocked: boolean; wikidata_qid: string | null; birth_date: string | null }
 
 /** Commons file name → the file at `width` px (Special:FilePath redirects to upload.wikimedia.org). */
 export const commonsUrl = (file: string, width = 1024) => `https://commons.wikimedia.org/wiki/Special:FilePath/${encodeURIComponent(file.replace(/^File:/i, '').replace(/ /g, '_'))}?width=${width}`;
@@ -74,6 +74,9 @@ async function collect(ctx: JobContext): Promise<void> {
   const f = makeFetcher(db);
   const limit = Math.max(1, Math.min(5000, Number(ctx.params.limit) || 1200));
   const recheckMs = (Number(ctx.params.recheck_days) || 30) * 86400_000;
+  // Only re-judge provider photos that are not counted as a face yet (no club or Commons downloads): the run after a
+  // judge change (2026-12-20: the blur test refused 1,712 clean studio headshots).
+  const providerOnly = !!ctx.params.provider_only;
   const now = new Date().toISOString();
 
   // The players: one (`player`), one league's squads (`league`), or every US-scene league's current squads.
@@ -94,9 +97,10 @@ async function collect(ctx: JobContext): Promise<void> {
   }
   ctx.inc('candidates', ids.length);
   if (!ids.length) return;
-  const players = (await selectIn<PlayerRow>(db, 'pro_players', 'id,display_name,first_name,last_name,photo,photo_provider,photo_source,photo_px,photo_club,photo_checked_at,photo_blocked,wikidata_qid,birth_date', 'id', ids))
+  const players = (await selectIn<PlayerRow>(db, 'pro_players', 'id,display_name,first_name,last_name,photo,photo_provider,photo_provider_px,photo_source,photo_px,photo_club,photo_checked_at,photo_blocked,wikidata_qid,birth_date', 'id', ids))
     .filter((p) => !p.photo_blocked)
-    .filter((p) => ctx.params.force || !p.photo_checked_at || Date.now() - Date.parse(p.photo_checked_at) > recheckMs
+    .filter((p) => !providerOnly || (!!p.photo_provider && p.photo_provider_px == null))
+    .filter((p) => providerOnly || ctx.params.force || !p.photo_checked_at || Date.now() - Date.parse(p.photo_checked_at) > recheckMs
       || (!!ctx.params.club_pages && !p.photo_club && (teamsOf.get(p.id) ?? []).some(hasClubPage)))
     // Never checked first, then the oldest check; a player with no photo at all before one with the provider's.
     .sort((a, b) => (a.photo_checked_at ?? '').localeCompare(b.photo_checked_at ?? '') || Number(!!a.photo) - Number(!!b.photo))
@@ -106,7 +110,7 @@ async function collect(ctx: JobContext): Promise<void> {
   const minors = players.filter((p) => isMinor(p.birth_date));
   for (const p of minors) { await db.from('pro_players').update({ photo_checked_at: now }).eq('id', p.id); ctx.inc('minors_skipped'); }
   const todo = players.filter((p) => !isMinor(p.birth_date));
-  const portraits = await portraitFiles(f, [...new Set(todo.map((p) => p.wikidata_qid).filter((q): q is string => !!q))]);
+  const portraits = providerOnly ? new Map<string, string>() : await portraitFiles(f, [...new Set(todo.map((p) => p.wikidata_qid).filter((q): q is string => !!q))]);
   ctx.inc('wikidata_portraits', portraits.size);
 
   // The club roster pages, one read per club per run.
@@ -141,7 +145,7 @@ async function collect(ctx: JobContext): Promise<void> {
     // 0. The club's own roster photo, cropped around the face: the best one over the player's teams (a 400 px+ photo
     // before a smaller one). Cleared when a page we read no longer has the player (moved on, released).
     let best: { bytes: Buffer; good: boolean } | null = null, pagesRead = 0;
-    for (const teamId of teamsOf.get(p.id) ?? []) {
+    for (const teamId of providerOnly ? [] : teamsOf.get(p.id) ?? []) {
       if (best?.good) break;
       const cards = await rosterFor(teamId);
       if (!cards) continue;
@@ -164,7 +168,7 @@ async function collect(ctx: JobContext): Promise<void> {
       } catch { ctx.inc('club_error'); }
     } else if (pagesRead && p.photo_club) { Object.assign(patch, { photo_club: null, photo_club_px: null }); ctx.inc('club_cleared'); }
     // 1. Wikidata's portrait, stored in our bucket at 512 px (and 1024 px) when it is a good headshot.
-    const file = p.wikidata_qid ? portraits.get(p.wikidata_qid) : undefined;
+    const file = p.wikidata_qid && !providerOnly ? portraits.get(p.wikidata_qid) : undefined;
     if (file) {
       try {
         const r = await f.getBytes(commonsUrl(file), { documentedApi: true, maxBytes: 12_000_000 });
@@ -181,7 +185,7 @@ async function collect(ctx: JobContext): Promise<void> {
     if (provider && /^https?:\/\//.test(provider)) {
       try {
         const r = await f.getBytes(provider, { documentedApi: true, maxBytes: 2_000_000 });
-        const j = await judge(r.bytes);
+        const j = await judge(r.bytes, { studio: true });
         if (j.ok) { patch.photo_provider_px = Math.min(j.width, j.height); ctx.inc('provider_face'); }
         else { patch.photo_provider_px = null; ctx.inc(j.reason === 'silhouette' ? 'provider_silhouette' : `provider_${j.reason}`); }
         patch.photo_provider = provider;

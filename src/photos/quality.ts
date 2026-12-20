@@ -33,7 +33,10 @@ export async function sharpness(buf: Buffer): Promise<number> {
 }
 
 /** Judge a candidate headshot. */
-export async function judge(buf: Buffer, o: { allowLow?: boolean } = {}): Promise<Judgement> {
+/** `studio`: the provider's headshots (a face on a plain white backdrop) have little edge energy however sharp they
+ *  are (Seattle's 2026 set measured 1.9-2.9), so the blur test is skipped for them (2026-12-20); silhouette, size,
+ *  shape and blank tests still apply. */
+export async function judge(buf: Buffer, o: { allowLow?: boolean; studio?: boolean } = {}): Promise<Judgement> {
   if (!buf.length) return { ok: false, reason: 'unreadable' };
   if (isSilhouette(buf)) return { ok: false, reason: 'silhouette' };
   let meta: Awaited<ReturnType<ReturnType<typeof sharp>['metadata']>>;
@@ -48,7 +51,7 @@ export async function judge(buf: Buffer, o: { allowLow?: boolean } = {}): Promis
   let s: number;
   try { s = await sharpness(buf); } catch { return { ok: false, reason: 'unreadable' }; }
   if (s < 1.5) return { ok: false, reason: 'blank' };
-  if (s < 3 && short < GOOD_SIDE) return { ok: false, reason: 'blurred' };
+  if (s < 3 && short < GOOD_SIDE && !o.studio) return { ok: false, reason: 'blurred' };
   const grade: Grade = short >= GOOD_SIDE ? 'good' : 'low';
   if (grade === 'low' && o.allowLow === false) return { ok: false, reason: 'tiny' };
   return { ok: true, grade, width: w, height: h, sharpness: Math.round(s * 100) / 100 };
