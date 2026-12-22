@@ -5,6 +5,8 @@
 // their roster through the league's stats widget instead (no cards in the HTML): those are not read. Pure parser;
 // tests/photos/mlsRoster.test.ts.
 
+import { nameWords, sameName } from './matchName.js';
+
 /** Roster page per provider team id (pro_teams.id), on the club's own site. Clubs whose roster is a widget (Sounders, Minnesota, RSL, San
  *  Diego, San Jose, Whitecaps, New England, Sporting KC) are left out on purpose; CF Montréal's page carries no cards
  *  either (2026-12-01). Inter Miami and the Red Bulls list theirs under /club/roster. */
@@ -90,16 +92,27 @@ export function parseMlsRoster(html: string): RosterCard[] {
 /** Names as they compare: lower case, no accents, no punctuation, single spaces. */
 export const nameKey = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
 
-/** The card for a squad player: the whole name, else the last name with the same shirt number, else a unique last name. */
-export function matchCard(cards: RosterCard[], player: { display_name: string; first_name?: string | null; last_name?: string | null; number?: number | null }): RosterCard | null {
+/** The card for a squad player: the whole name, else the one card whose name is theirs in another form (matchName.ts),
+ *  the shirt number deciding between two. A surname that belongs to someone with another first name is never a match. */
+export function matchCard(all: RosterCard[], player: { display_name: string; first_name?: string | null; last_name?: string | null; number?: number | null }): RosterCard | null {
+  // One picture under several names is the page's "no photo yet" image, nobody's face.
+  const names = new Map<string, Set<string>>();
+  for (const c of all) names.set(c.asset, (names.get(c.asset) ?? new Set()).add(nameKey(c.name)));
+  const cards = all.filter((c) => names.get(c.asset)!.size === 1);
   const full = nameKey(player.display_name);
   const exact = cards.find((c) => nameKey(c.name) === full);
   if (exact) return exact;
-  const last = nameKey(player.last_name ?? player.display_name.split(' ').slice(-1)[0] ?? '');
-  if (!last) return null;
-  const byLast = cards.filter((c) => nameKey(c.name).split(' ').slice(-1)[0] === last || nameKey(c.name).endsWith(` ${last}`));
-  if (player.number != null) { const n = byLast.find((c) => c.number === player.number); if (n) return n; }
-  return byLast.length === 1 ? byLast[0]! : null;
+  const like = cards.filter((c) => sameName(c.name, player));
+  if (player.number != null) {
+    const n = like.find((c) => c.number === player.number);
+    if (n) return n;
+    // The same surname on the same shirt is the same player whatever they are called ("Gage Guerra #88" / Andrew).
+    const last = nameWords(player.last_name ?? player.display_name).at(-1);
+    const shirt = cards.filter((c) => c.number === player.number && nameWords(c.name).at(-1) === last);
+    if (last && shirt.length === 1) return shirt[0]!;
+  }
+  // A page may show one player in several pictures: the first is theirs, as long as every match is the same name.
+  return new Set(like.map((c) => nameKey(c.name))).size === 1 ? like[0]! : null;
 }
 
 /** CF Montréal's player cards carry a printed frame (about 3% of each side, a little more at the top): cut it
