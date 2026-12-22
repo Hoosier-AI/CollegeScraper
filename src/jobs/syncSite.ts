@@ -3,6 +3,7 @@
 import { registerJob, type JobContext } from './runner.js';
 import { makeFetcher } from './fetcher.js';
 import { adapterFor } from '../sources/sites/detect.js';
+import { isFullSeasonRead } from '../sources/sites/rosterSeason.js';
 import { listPrograms, listProgramSeasons, listSchools, listGames, writeRoster, writeCoaches, writeSchedule, writeSiteSeasonStats, writeBoxScore, writeHonors, statLineCandidates, markProgramSeason, mergeBoxscoreOnly, reorientGame, type ProgramRow, type SchoolRow } from '../db/repos.js';
 import { selectAll, kvGet } from '../db/client.js';
 import { currentSeason, inSeason } from './seasons.js';
@@ -110,15 +111,21 @@ async function syncOne(ctx: JobContext, fetcher: ReturnType<typeof makeFetcher>,
   if (stages.has('roster')) {
     const roster = await adapter.roster(fetcher, site);
     if (roster.players.length) {
-      const r = await writeRoster(db, p.id, season, site.host, roster, roster.players.some((x) => x.sitePlayerId) ? 'site_json' : 'site_html');
+      // A complete read of the current season (dated, or naming this season; 11+ players) also removes the season's
+      // roster rows it no longer lists, unless they played (last season's squad read off the undated page, leavers).
+      const r = await writeRoster(db, p.id, season, site.host, roster, roster.players.some((x) => x.sitePlayerId) ? 'site_json' : 'site_html', { prune: isFullSeasonRead(roster, season) });
       rosterIds = r.playerSeasonIds;
       rosterBios = roster.players.map((x) => ({ sourceKey: x.sourceKey, bioUrl: x.bioUrl }));
       ctx.inc('roster_players', roster.players.length); ctx.inc('players_created', r.created); ctx.inc('players_linked', r.linked); ctx.inc('low_confidence_links', r.lowConfidence);
+      if (r.pruned) ctx.inc('roster_rows_pruned', r.pruned);
+      if (r.prunedKept) ctx.inc('roster_rows_kept_played', r.prunedKept);
+      if (r.pruneRefused) { ctx.inc('roster_prune_refused'); log.warn({ tag, season }, 'roster prune refused'); }
       ctx.inc('coaches', await writeCoaches(db, p.id, season, roster.coaches));
       const mg = await mergeBoxscoreOnly(db, p.id, season);
       ctx.inc('boxscore_only_merged', mg.merged); ctx.inc('boxscore_only_kept', mg.kept);
       await markProgramSeason(db, p.id, season, { roster_synced_at: new Date().toISOString() });
-    } else ctx.inc('empty_rosters');
+    } else if (roster.otherSeason != null) ctx.inc('rosters_other_season'); // last season's page still up: not published yet
+    else ctx.inc('empty_rosters');
   }
 
   const resolveOpponent = makeResolver(aliasIndex, { gender: p.gender, ownDivision: division, ownConference, divisionOf, conferenceOf });

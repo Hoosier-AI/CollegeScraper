@@ -2,6 +2,7 @@
 //
 // Endpoints used (all relative to ctx.baseUrl):
 //   roster    GET /api/v2/Rosters/bySport/{mens-soccer|womens-soccer}?season={year}   → HTML /sports/{slug}/roster/{year} fallback
+//             (then the undated /roster for the current season; any of them naming another season is skipped)
 //   schedule  GET /api/v2.1/EventsResults/results?sportId=N   + /upcoming?sportId=N   → HTML /sports/{slug}/schedule/{year} fallback
 //   stats     GET /sports/{slug}/stats/{year}                                          (null on 404)
 //   box score GET {url}  (pretty /sports/{slug}/stats/{year}/{opp}/boxscore/{id}, or /boxscore.aspx?id={id})
@@ -17,6 +18,7 @@ import { parseRosterHtml } from './rosterHtml.js';
 import { extractEmbeddedRoster, parseRosterEmbedded } from './rosterEmbedded.js';
 import { parseRosterJson, rosterJsonUrl } from './rosterJson.js';
 import { parseScheduleBoxScoreLinks, parseScheduleHtml } from './scheduleHtml.js';
+import { namesOtherSeason, seasonFromLabel, sidearmRosterPageSeason } from '../rosterSeason.js';
 
 export { sidearmSportSlug } from './common.js';
 export { decodeNuxtData, extractNuxtDataJson } from './devalue.js';
@@ -52,9 +54,14 @@ function slugOf(ctx: SiteContext): string {
 }
 
 async function tryGet(fetcher: Fetcher, url: string, accept?: string): Promise<string | null> {
+  return (await tryGetPage(fetcher, url, accept))?.text ?? null;
+}
+
+/** The page and the address it was finally served from (null on 404). */
+async function tryGetPage(fetcher: Fetcher, url: string, accept?: string): Promise<{ text: string; url: string } | null> {
   try {
     const res = await fetcher.get(url, accept ? { accept } : undefined);
-    return res.text;
+    return { text: res.text, url: res.url };
   } catch (err) {
     if (isNotFound(err)) return null;
     throw err;
@@ -84,21 +91,37 @@ async function discover(fetcher: Fetcher, ctx: SiteContext): Promise<SiteContext
 async function roster(fetcher: Fetcher, ctx: SiteContext): Promise<Roster> {
   const slug = slugOf(ctx);
   const jsonUrl = rosterJsonUrl(base(ctx), slug, ctx.season);
+  let otherSeason: number | null = null;
   const text = await tryGet(fetcher, jsonUrl, 'application/json');
   if (text) {
     const json = parseJson(text);
-    if (isObj(json) && Array.isArray(json['players'])) return parseRosterJson(json, ctx, jsonUrl);
+    if (isObj(json) && Array.isArray(json['players'])) {
+      const named = seasonFromLabel(obj(json['season'])['title']) ?? seasonFromLabel(json['displayTitle']);
+      // A feed that answers ?season= with another season's roster (the new one is not published yet) is skipped.
+      if (!namesOtherSeason(named, ctx.season)) return { ...parseRosterJson(json, ctx, jsonUrl), season: named, dated: true };
+      otherSeason = named;
+    }
   }
-  const rosterUrls = [`${base(ctx)}/sports/${slug}/roster/${ctx.season}`, ...(isPastSeason(ctx.season) ? [] : [`${base(ctx)}/sports/${slug}/roster`])];
-  for (const url of rosterUrls) {
-    const html = await tryGet(fetcher, url);
-    if (!html) continue;
-    // Legacy template: the roster object is embedded in the page script.
+  // The undated page is the season in play, so only for the current season: between the July 1 flip and the day the
+  // school publishes the new roster it still shows last season's squad. Every page names its season; one naming
+  // another season is skipped (a missing past season's dated page also shows the current roster).
+  const pages = [{ url: `${base(ctx)}/sports/${slug}/roster/${ctx.season}`, dated: true }, ...(isPastSeason(ctx.season) ? [] : [{ url: `${base(ctx)}/sports/${slug}/roster`, dated: false }])];
+  for (const page of pages) {
+    const res = await tryGetPage(fetcher, page.url);
+    if (!res) continue;
+    const html = res.text;
+    // A dated address the site redirected elsewhere (the undated page, another season) is not dated any more.
+    const dated = page.dated && (!res.url || res.url === page.url || new RegExp(`/roster/${ctx.season}(?:[/?#]|$)`).test(res.url));
+    // Legacy template: the roster object is embedded in the page script, with its season.
     const embedded = extractEmbeddedRoster(html);
-    if (embedded) { const r = parseRosterEmbedded(embedded, ctx, url); if (r.players.length) return r; }
-    const r = parseRosterHtml(html, ctx, url);
-    if (r.players.length) return r;
+    const named = (embedded ? seasonFromLabel(obj(embedded['season'])['title']) ?? seasonFromLabel(embedded['title']) : null) ?? sidearmRosterPageSeason(html);
+    if (namesOtherSeason(named, ctx.season)) { otherSeason ??= named; continue; }
+    if (embedded) { const r = parseRosterEmbedded(embedded, ctx, page.url); if (r.players.length) return { ...r, season: named, dated }; }
+    const r = parseRosterHtml(html, ctx, page.url);
+    if (r.players.length) return { ...r, season: named, dated };
   }
+  // The school answered, but only with another season: nothing to store yet (not a parse failure).
+  if (otherSeason != null) return { players: [], coaches: [], sourceUrl: pages[pages.length - 1]!.url, otherSeason };
   throw Object.assign(new Error(`Sidearm roster not found for ${ctx.host} ${slug} ${ctx.season}`), { status: 404 });
 }
 

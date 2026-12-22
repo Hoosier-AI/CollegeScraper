@@ -60,6 +60,14 @@ ui/                      Vite + React + Tailwind front end, built into ui/dist
 - About half of D1 Sidearm tenants still run the older Sidearm template: box scores are captioned HTML tables
   (`boxScoreHtml.ts`) and the roster JSON API returns 404/204 while the page embeds the roster object in its
   script (`rosterEmbedded.ts`); both are automatic fallbacks in the Sidearm adapter.
+- Roster pages and feeds name their season (Sidearm "2026 Men's Soccer Roster" in the title / season picker /
+  `season.title`, WMT "2026-27"; `src/sources/sites/rosterSeason.ts`). One naming another season is skipped: the
+  undated `/roster` page shows last season's squad from the July 1 flip until the school publishes the new one, and a
+  missing past season's dated page shows the current roster (counter `rosters_other_season`, not a parse failure).
+  A complete read of the current season (season-dated, or naming this season; 11+ named players) also deletes that
+  season's site roster rows it no longer lists unless the player appeared (box score minutes / start / participated,
+  a goal or assist, a season line with games, a ranking, a rated line, an identity override); refused when it would
+  delete more rows than the read listed (`pruneRoster`; counters `roster_rows_pruned`, `roster_prune_refused`).
 - Some Presto rosters print the class as a bare digit (1-5); `parseClassYear` maps those.
 - Team-name matching keeps "College" and "State" significant (Boston College vs Boston U., NC State vs
   North Carolina, San Diego State vs San Diego); ambiguous aliases resolve to nothing rather than to a guess.

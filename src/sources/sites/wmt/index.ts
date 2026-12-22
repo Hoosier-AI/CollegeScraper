@@ -16,6 +16,7 @@ import { isNotFound, isPastSeason } from '../sidearm/common.js';
 import { cleanName } from '../../../normalize/names.js';
 import { int } from '../../../normalize/num.js';
 import { HEADSHOT_SIDE } from '../../../normalize/headshots.js';
+import { namesOtherSeason, wmtRosterPageSeason } from '../rosterSeason.js';
 
 /** Sport path candidates: WMT tenants use either the short or the long spelling. */
 export function wmtSportSlugs(gender: Gender): string[] {
@@ -110,7 +111,8 @@ export function parseWmtRoster(html: string, sourceUrl: string): Roster {
   const root = decodeNuxtData(html);
   const players = findWmtPlayers(root).map((r) => toPlayer(r, sourceUrl)).filter((p): p is RosterPlayer => !!p);
   const coaches = findWmtStaff(root).map(toCoach).filter((c): c is Coach => !!c);
-  return { players, coaches, sourceUrl };
+  // The page is undated (only the season in play); it names its season ("2026-27"), which the sync checks.
+  return { players, coaches, sourceUrl, season: wmtRosterPageSeason(root, html), dated: false };
 }
 
 const base = (ctx: SiteContext) => ctx.baseUrl.replace(/\/+$/, '');
@@ -133,15 +135,18 @@ export const wmtAdapter: SiteAdapter = {
     const slugs = ctx.sportSlug ? [ctx.sportSlug] : wmtSportSlugs(ctx.gender);
     // WMT pages carry only the season in play: a past season has no roster here (never this year's, filed as old).
     if (isPastSeason(ctx.season)) return { players: [], coaches: [], sourceUrl: rosterUrl(ctx, slugs[0]!) };
+    let otherSeason: number | null = null;
     for (const slug of slugs) {
       const url = rosterUrl(ctx, slug);
       try {
         const res = await fetcher.get(url);
         const roster = parseWmtRoster(res.text, url);
+        // Between the July 1 flip and the new roster going up, the page still shows last season's squad: skipped.
+        if (namesOtherSeason(roster.season, ctx.season)) { if (roster.players.length) otherSeason ??= roster.season ?? null; continue; }
         if (roster.players.length) return roster;
       } catch (err) { if (!isNotFound(err)) throw err; }
     }
-    return { players: [], coaches: [], sourceUrl: rosterUrl(ctx, slugs[0]!) };
+    return { players: [], coaches: [], sourceUrl: rosterUrl(ctx, slugs[0]!), ...(otherSeason != null ? { otherSeason } : {}) };
   },
 
   // Games for these programs come from NCAA.com and the opponents' sites.

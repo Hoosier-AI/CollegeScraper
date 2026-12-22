@@ -12,6 +12,7 @@ import { cityLabel, parseVenue } from '../normalize/venue.js';
 import { conferenceName } from '../normalize/conferenceNames.js';
 import { matchStatLine, resolveRoster, type KnownPlayerSeason, type StatLineCandidate } from '../identity/resolver.js';
 import { log } from '../log.js';
+import { MIN_FULL_ROSTER } from '../sources/sites/rosterSeason.js';
 
 export interface SchoolRow {
   seo: string; ncaa_tid: number | null; name: string; long_name: string | null; athletics_url: string | null; athletics_host: string | null;
@@ -99,10 +100,11 @@ export async function knownPlayerSeasons(db: Db, programId: string, host: string
   }));
 }
 
-export interface RosterWriteResult { created: number; linked: number; playerSeasonIds: Map<string, string>; lowConfidence: number }
+export interface RosterWriteResult { created: number; linked: number; playerSeasonIds: Map<string, string>; lowConfidence: number; pruned: number; prunedKept: number; pruneRefused: boolean }
 
-/** Resolve identities and upsert players + player_seasons for one program-season. */
-export async function writeRoster(db: Db, programId: string, season: number, host: string | null, roster: Roster, source: 'site_json' | 'site_html'): Promise<RosterWriteResult> {
+/** Resolve identities and upsert players + player_seasons for one program-season. With `prune` (a complete read of the
+ *  current season: isFullSeasonRead), the season's roster rows this read no longer lists are removed (pruneRoster). */
+export async function writeRoster(db: Db, programId: string, season: number, host: string | null, roster: Roster, source: 'site_json' | 'site_html', opts: { prune?: boolean } = {}): Promise<RosterWriteResult> {
   // A roster page that did not parse gives rows without a name (710 of them in 2026): never stored.
   roster = { ...roster, players: roster.players.filter((p) => /\p{L}/u.test(`${p.firstName ?? ''}${p.lastName ?? ''}`)) };
   const known = await knownPlayerSeasons(db, programId, host);
@@ -151,7 +153,66 @@ export async function writeRoster(db: Db, programId: string, season: number, hos
     playerSeasonIds.set(p.sourceKey, data.id as string);
     if (r.confidence < 0.75 && r.playerId) lowConfidence += 1;
   }
-  return { created, linked, playerSeasonIds, lowConfidence };
+  const pr = opts.prune && playerSeasonIds.size >= MIN_FULL_ROSTER ? await pruneRoster(db, programId, season, new Set(playerSeasonIds.values())) : { pruned: 0, kept: 0, refused: false };
+  return { created, linked, playerSeasonIds, lowConfidence, pruned: pr.pruned, prunedKept: pr.kept, pruneRefused: pr.refused };
+}
+
+/** Rows a roster read wrote: the only ones pruning may remove (box-score-only rows come from games). */
+const ROSTER_SOURCES = new Set(['site_json', 'site_html']);
+
+/** Player-season ids among `ids` that played this season (or are pinned by hand): a box score line with minutes, a
+ *  start or "participated"; a goal or assist; a school or computed season line with games; a ranking; a rating line
+ *  with minutes; an identity override. These are never pruned: their stats point at them. */
+export async function playerSeasonsWithAppearances(db: Db, ids: string[]): Promise<Set<string>> {
+  const out = new Set<string>();
+  const checks: [string, string, (q: any) => any][] = [
+    ['college_game_player_stats', 'player_season_id', (q) => q.or('participated.eq.true,starter.eq.true,minutes.gt.0')],
+    ['college_game_events', 'player_season_id', (q) => q],
+    ['college_game_events', 'assist_player_season_id', (q) => q],
+    ['college_site_season_stats', 'player_season_id', (q) => q.or('gp.gt.0,minutes.gt.0')],
+    ['college_player_season_stats', 'player_season_id', (q) => q.gt('gp', 0)],
+    ['college_player_ratings', 'player_season_id', (q) => q.or('starter.eq.true,minutes.gt.0')],
+    ['college_rankings', 'player_season_id', (q) => q],
+    ['college_identity_overrides', 'player_season_id', (q) => q],
+  ];
+  for (let i = 0; i < ids.length; i += 150) {
+    const chunk = ids.slice(i, i + 150);
+    for (const [table, col, filter] of checks) {
+      const todo = chunk.filter((id) => !out.has(id));
+      if (!todo.length) break;
+      const rows = await selectAll<Record<string, string | null>>(db, table, col, (q) => filter(q.in(col, todo)));
+      for (const r of rows) { const id = r[col]; if (id) out.add(id); }
+    }
+  }
+  return out;
+}
+
+/**
+ * After a complete read of the current season: the season's roster rows (site sources) for this program that the read
+ * no longer lists are deleted, unless the player appeared this season (playerSeasonsWithAppearances; their box score
+ * lines, events and season lines reference the row). This is what removes last season's players written under the new
+ * season from the undated roster page, and players who left. Refused (nothing deleted) when it would remove more rows
+ * than the read listed: a page that lists another team never empties a roster. The college_players row is kept.
+ */
+export async function pruneRoster(db: Db, programId: string, season: number, listed: Set<string>): Promise<{ pruned: number; kept: number; refused: boolean }> {
+  const rows = await selectAll<{ id: string; source: string | null }>(db, 'college_player_seasons', 'id,source', (q) => q.eq('program_id', programId).eq('season', season));
+  const gone = rows.filter((r) => !listed.has(r.id) && ROSTER_SOURCES.has(r.source ?? '')).map((r) => r.id);
+  if (!gone.length) return { pruned: 0, kept: 0, refused: false };
+  const played = await playerSeasonsWithAppearances(db, gone);
+  const drop = gone.filter((id) => !played.has(id));
+  if (drop.length > listed.size) {
+    log.warn({ programId, season, drop: drop.length, listed: listed.size }, 'roster prune refused: more rows than the read lists');
+    return { pruned: 0, kept: played.size, refused: true };
+  }
+  let pruned = 0;
+  for (let i = 0; i < drop.length; i += 150) {
+    const chunk = drop.slice(i, i + 150);
+    const { data, error } = await db.from('college_player_seasons').delete().in('id', chunk).eq('program_id', programId).eq('season', season).select('id');
+    if (error) { log.warn({ programId, season, err: error.message }, 'roster prune failed'); break; }
+    pruned += (data ?? []).length;
+  }
+  if (pruned) log.info({ programId, season, pruned, kept: played.size }, 'roster pruned');
+  return { pruned, kept: played.size, refused: false };
 }
 
 export async function writeCoaches(db: Db, programId: string, season: number, coaches: Coach[]): Promise<number> {

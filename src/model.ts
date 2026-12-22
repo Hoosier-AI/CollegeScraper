@@ -39,6 +39,12 @@ export interface Roster {
   players: RosterPlayer[];
   coaches: Coach[];
   sourceUrl: string;
+  /** The season the page or feed names, when it names one ("2026 Men's Soccer Roster", "2026-27" → 2026). */
+  season?: number | null;
+  /** Read from a season-dated address (/roster/2026, ?season=2026), not the undated /roster page. */
+  dated?: boolean;
+  /** A page answered, but for this season (empty roster): last season's squad still up, or a newer one. */
+  otherSeason?: number | null;
 }
 
 export type GameState = 'scheduled' | 'live' | 'final' | 'postponed' | 'cancelled';
