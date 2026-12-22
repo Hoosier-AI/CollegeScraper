@@ -1,5 +1,6 @@
 // Read helpers for the stats-viewer API. Service-role reads (internal tool).
 import { proPlayoffCalendars } from '../pro/playoffs.js';
+import { withLatestPollRecords, latestPollRecord } from '../college/pollRecord.js';
 import { publicHonor } from '../college/bioText.js';
 import type { Db } from '../db/client.js';
 import { selectAll, selectIn, kvGet } from '../db/client.js';
@@ -94,7 +95,10 @@ export async function program(db: Db, id: string, season: number) {
   // An individual stat ranking names its player (subject_name): a player removed on request is left out, here as in
   // the rankings route. The join is only for this check and is not sent on.
   const rankings = rankingRows.filter((r) => !r.college_player_seasons?.college_players?.suppress).map(({ college_player_seasons: _hidden, ...r }) => r);
-  const usc = rankings.filter((r) => r.poll === 'usc' && !String(r.label ?? '').includes('(RV)')).sort((a, b) => String(b.week_of).localeCompare(String(a.week_of)));
+  const uscRows = rankings.filter((r) => r.poll === 'usc' && !String(r.label ?? '').includes('(RV)')).sort((a, b) => String(b.week_of).localeCompare(String(a.week_of)));
+  // In the latest poll of its list the team's record is its current one, as on the rankings page (src/college/pollRecord.ts).
+  const latestWeek = uscRows.length && ps.data?.division ? (await db.from('college_rankings').select('week_of').eq('season', season).eq('poll', 'usc').eq('gender', p.gender).eq('division', ps.data.division).order('week_of', { ascending: false }).limit(1).maybeSingle()).data?.week_of ?? null : null;
+  const usc = uscRows.map((r) => (r.week_of === latestWeek ? { ...r, record: latestPollRecord(r.record, tss.data) } : r));
   const categories = teamCategories(rankings);
   return { program: p, season: ps.data, coaches, teamStats: tss.data, standing: standing.data, standingsChecks: checks, conferenceTable: confRows, rankings, usc: usc[0] ?? null, uscHistory: usc, categories, runs, seasons: seasonsAvail.map((s) => s.season) };
 }
@@ -383,7 +387,10 @@ export async function rankings(db: Db, o: { season: number; gender?: string; div
   const weekRows = polls.filter((p) => p.poll === poll);
   const weeks = [...new Map(weekRows.map((p) => [p.week_of, { week_of: p.week_of, label: p.poll === 'usc' ? String(p.label ?? '').replace(/ \(RV\)$/, '') : p.week_of }])).values()].sort((a, b) => b.week_of.localeCompare(a.week_of));
   const week = o.week_of && weeks.some((w) => w.week_of === o.week_of) ? o.week_of : weeks[0]?.week_of;
-  const rows = poll && week ? await selectAll<any>(db, 'college_rankings', '*,college_programs(id,name,school_seo,college_schools(logo_svg_url)),college_player_seasons(id,player_id,college_players(display_name,suppress))', (q) => { q = q.eq('season', o.season).eq('poll', poll).eq('week_of', week).order('rank'); if (o.gender) q = q.eq('gender', o.gender); if (o.division) q = q.eq('division', o.division); return q; }) : [];
+  const read = poll && week ? await selectAll<any>(db, 'college_rankings', '*,college_programs(id,name,school_seo,college_schools(logo_svg_url)),college_player_seasons(id,player_id,college_players(display_name,suppress))', (q) => { q = q.eq('season', o.season).eq('poll', poll).eq('week_of', week).order('rank'); if (o.gender) q = q.eq('gender', o.gender); if (o.division) q = q.eq('division', o.division); return q; }) : [];
+  // The latest coaches' poll shows each team's record as its team page has it; USC's printed one can lag a game
+  // (src/college/pollRecord.ts). Older weeks keep the record USC printed then.
+  const rows = poll === 'usc' && week && week === weeks[0]?.week_of ? await withLatestPollRecords(db, o.season, read) : read;
   const [uscUnresolved, uscCheck] = await Promise.all([kvGet<any>(db, `usc:unresolved:${o.season}`), kvGet<any>(db, `usc:ncaa_check:${o.season}`)]);
   return { polls: pollNames.map((p) => ({ poll: p, label: labelOf(p) })), poll, weeks, week, rows, unresolved: uscUnresolved?.by_list ?? {}, ncaaCheck: uscCheck?.lists ?? {} };
 }

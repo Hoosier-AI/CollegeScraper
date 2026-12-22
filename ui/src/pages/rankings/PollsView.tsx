@@ -42,7 +42,7 @@ export function PollsView(props: { conference?: string; embedded?: boolean } = {
   const cols: Column<any>[] = usc ? [
     { key: 'name', label: 'Team', primary: true, value: (r) => r.rank, render: (r) => <span className="flex items-center gap-3"><span className="display w-6 text-right text-base text-chalk-100 tnum">{r.rank}</span>{team(r)}</span> },
     { key: 'move', label: 'Change', title: 'Movement since the previous poll', value: (r) => (r.previous_rank == null ? -999 : r.previous_rank - r.rank), render: (r) => <span className="inline-flex items-center gap-2"><Movement r={r} />{r.previous_rank != null && <span className="text-xs text-chalk-500">from {r.previous_rank}</span>}</span> },
-    { key: 'record', label: 'Record', title: 'Record at the time of the poll' },
+    { key: 'record', label: 'Record', title: 'Record at the time of the poll; in the latest poll, the record today' },
     { key: 'first_place_votes', label: '1st', title: 'First-place votes', num: true, priority: 2 },
     { key: 'value', label: 'Points', num: true },
   ] : [

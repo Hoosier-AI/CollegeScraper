@@ -2,6 +2,7 @@
 // carry admin fields and raw payloads). Suppressed players never reach a page model: rosters drop them, box
 // scores and events withhold their names, their profiles are 404. Needs migration 129 (slugs, noindex).
 import { publicHonor } from '../college/bioText.js';
+import { withLatestPollRecords } from '../college/pollRecord.js';
 import type { Db } from '../db/client.js';
 import { selectAll, selectRange } from '../db/client.js';
 import { firstLast, goalMinute, kickoffTbd } from '../ui/queries.js';
@@ -241,7 +242,8 @@ export class DbSeoData implements SeoData {
     for (const k of [...latest.keys()].sort((a, b) => order(a) - order(b))) {
       const [gender, division] = k.split('|') as [Gender, string];
       const w = latest.get(k)!;
-      const rows = await selectAll<any>(db, 'college_rankings', 'rank,previous_rank,first_place_votes,value,record,label,subject_name,college_programs(name,gender,school_seo)', (q) => q.eq('season', season).eq('poll', 'usc').eq('gender', gender).eq('division', division).eq('week_of', w.week_of).order('rank'));
+      // The latest poll of each list: each team's current record (src/college/pollRecord.ts), as the app shows it.
+      const rows = await withLatestPollRecords(db, season, await selectAll<any>(db, 'college_rankings', 'rank,previous_rank,first_place_votes,value,record,label,subject_name,program_id,college_programs(name,gender,school_seo)', (q) => q.eq('season', season).eq('poll', 'usc').eq('gender', gender).eq('division', division).eq('week_of', w.week_of).order('rank')));
       polls.push({ gender, division, week_of: w.week_of, label: String(w.label ?? '').replace(/ \(RV\)$/, '') || null,
         rows: rows.filter((r) => !String(r.label ?? '').includes('(RV)')).map((r) => ({ rank: r.rank, name: r.college_programs?.name ?? r.subject_name ?? 'Unknown', team: teamRef(r.college_programs), points: num(r.value), record: r.record ?? null, previous_rank: num(r.previous_rank), first_place_votes: num(r.first_place_votes) })) });
     }

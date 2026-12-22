@@ -112,3 +112,4 @@ After a change: `npm test`, then `STATS_URL=https://www.plaibook.live STATS_KEY=
 | 216_pro_playoff_odds.sql | `pro_playoff_odds` (league, season, team): chances of reaching each playoff round and of the title from the `pro-playoff-sims` job; service role only | yes (2026-12-01) |
 | 217_pro_players_keep_cleared_silhouette.sql | the trigger keeps a cleared provider silhouette cleared when a sync writes it back | yes (2026-12-08) |
 | 218_pro_player_photo_candidates.sql | one photo look per team: `photo_club(_px)`, `photo_commons(_px)`, `photo_provider_px` keep every source's photo (backfilled from `photo`); the trigger lets our own bucket photos through | yes (2026-12-19) |
+| 219_college_gaa_two_decimals.sql | `college_refresh_season_aggregates` stores GAA to two decimals (goals against x 90 / minutes in goal, rounded once, half up): at three decimals the pages rounded it a second time and 141 keepers in 2026 showed 0.01 too high | yes (2026-12-21) |

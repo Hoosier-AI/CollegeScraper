@@ -26,7 +26,7 @@ type Tab = 'overview' | 'stats' | 'matches' | 'career' | 'news';
 const PRESETS: Preset[] = [
   { id: 'overview', label: 'Overview', columns: ['program', 'jersey', 'position', 'class_raw', 'gp', 'gs', 'minutes', 'goals', 'assists', 'points', 'ppg', 'pps', 'shots', 'sog'] },
   { id: 'rates', label: 'Per 90 & ranks', columns: ['program', 'minutes', 'goals_p90', 'assists_p90', 'conversion_pct', 'shots_per_goal', 'minutes_per_goal', 'minutes_share', 'div_rank_points', 'conf_rank_points', 'pct_points_p90', 'pct_goals_p90'] },
-  { id: 'gk', label: 'Goalkeeping', columns: ['program', 'gp', 'gs', 'ga', 'gaa', 'saves', 'save_pct', 'shutouts', 'clean_sheets', 'pct_save_pct'] },
+  { id: 'gk', label: 'Goalkeeping', columns: ['program', 'gp', 'gs', 'gk_minutes', 'ga', 'gaa', 'saves', 'save_pct', 'shutouts', 'clean_sheets', 'pct_save_pct'] },
   { id: 'discipline', label: 'Discipline & extras', columns: ['program', 'gp', 'fouls', 'yc', 'rc', 'gwg', 'halves'] },
 ];
 const SPLIT_LABEL: Record<string, string> = { home: 'Home', away: 'Away', neutral: 'Neutral', conf: 'Conference', nonconf: 'Non-conference', vs_ranked: 'Against ranked teams' };
@@ -63,7 +63,7 @@ export default function Player() {
     sc('shot_accuracy', 'SOG%', 'Shot accuracy', { pct: true }), sc('conversion_pct', 'Conv%', 'Goals per shot', { pct: true }), sc('goals_p90', 'G/90', 'Goals per 90', { d: 2 }), sc('assists_p90', 'A/90', 'Assists per 90', { d: 2 }),
     sc('shots_per_goal', 'Sh/G', 'Shots per goal', { d: 1 }), sc('minutes_per_goal', 'Min/G', 'Minutes per goal'), sc('minutes_share', 'Min share', 'Share of team minutes', { pct: true }),
     sc('div_rank_points', 'Div rank', 'Division rank by points'), sc('conf_rank_points', 'Conf rank', 'Conference rank by points'), sc('pct_points_p90', 'Pts/90 pctl', 'Points per 90 percentile', { pct: true }), sc('pct_goals_p90', 'G/90 pctl', 'Goals per 90 percentile', { pct: true }),
-    sc('ga', 'GA', 'Goals against'), sc('gaa', 'GAA', 'Goals against average', { d: 2 }), sc('saves', 'Saves', 'Saves'), sc('save_pct', 'Save%', 'Save percentage', { pct: true }), sc('shutouts', 'SHO', 'Shutouts'), sc('clean_sheets', 'CS', 'Clean sheets'), sc('pct_save_pct', 'Save% pctl', 'Save percentage percentile', { pct: true }),
+    sc('gk_minutes', 'GK min', 'Minutes in goal'), sc('ga', 'GA', 'Goals against'), sc('gaa', 'GAA', 'Goals against average: goals against × 90 ÷ minutes in goal', { d: 2 }), sc('saves', 'Saves', 'Saves'), sc('save_pct', 'Save%', 'Save percentage', { pct: true }), sc('shutouts', 'SHO', 'Shutouts'), sc('clean_sheets', 'CS', 'Clean sheets'), sc('pct_save_pct', 'Save% pctl', 'Save percentage percentile', { pct: true }),
     sc('fouls', 'Fouls', 'Fouls'), sc('yc', 'YC', 'Yellow cards'), sc('rc', 'RC', 'Red cards'), sc('gwg', 'GWG', 'Game-winning goals'),
     { key: 'halves', label: 'G by half', title: 'Goals in the first half, second half, overtime', priority: 3, value: (s) => s.stats?.goals_1h, render: (s) => s.stats ? `${s.stats.goals_1h ?? 0} / ${s.stats.goals_2h ?? 0} / ${s.stats.goals_ot ?? 0}` : '–' },
   ];
@@ -138,7 +138,7 @@ export default function Player() {
             <StatStrip>
               {isGk ? <>
                 <StripStat label="Save %" value={fmt.pct(st.save_pct)} sub={`${st.saves ?? 0} saves`} />
-                <StripStat label="GAA" value={n(st.gaa, 2)} sub={`${st.ga ?? 0} conceded`} />
+                <StripStat label="GAA" value={n(st.gaa, 2)} sub={`${st.ga ?? 0} conceded${st.gk_minutes ? ` in ${n(st.gk_minutes)} min in goal` : ''}`} />
                 <StripStat label="Shutouts" value={st.shutouts ?? 0} />
                 <StripStat label="Games" value={st.gp ?? 0} sub={`${st.gs ?? 0} starts`} />
                 <StripStat label="Minutes" value={n(st.minutes)} />

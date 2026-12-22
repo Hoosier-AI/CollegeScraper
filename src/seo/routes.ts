@@ -369,7 +369,11 @@ export function registerSeo(app: FastifyInstance, opts: SeoOptions) {
   const season = (req: FastifyRequest) => seasonParam(req) ?? ctx().currentSeason;
   if (x) {
     app.get('/conferences', (req, reply) => serve(req, reply, keyOf(req), async () => { const d = await x.conferences(season(req)); return { head: ex.conferencesHead(d, ctx()), body: ex.conferencesBody(d, ctx()) }; }));
-    app.get('/leaders', (req, reply) => serve(req, reply, keyOf(req), async () => { const d = await x.leaders(season(req)); return { head: ex.leadersHead(d, ctx()), body: ex.leadersBody(d, ctx()) }; }));
+    // The list the link asks for (?stat, ?division, ?gender, ?kind, ?per90), so a crawler reads what a visitor sees.
+    app.get('/leaders', (req, reply) => {
+      const lq = ex.leadersQuery(req.query);
+      return serve(req, reply, `${keyOf(req)}|${ex.leadersQueryString(lq)}`, async () => { const d = await x.leaders(season(req), lq); return { head: ex.leadersHead(d, ctx()), body: ex.leadersBody(d, ctx()) }; });
+    });
     app.get('/players', (req, reply) => serve(req, reply, keyOf(req), async () => { const d = await x.players(season(req)); return { head: ex.playersHead(d, ctx()), body: ex.playersBody(d, ctx()) }; }));
     app.get('/transfers', (req, reply) => serve(req, reply, keyOf(req), async () => { const d = await x.transfers(season(req)); return { head: ex.transfersHead(d, ctx()), body: ex.transfersBody(d, ctx()) }; }));
     app.get('/coaches/:id', (req: P<{ id: string }>, reply) => serve(req, reply, keyOf(req), async () => {

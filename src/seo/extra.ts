@@ -12,7 +12,8 @@ import { collegeElo, proElo } from '../ui/elo.js';
 import { rpiTable } from '../ui/rpi.js';
 import { abs, breadcrumbs, NOINDEX, ogImage, SUFFIX, type HeadContext, type HeadMeta } from './head.js';
 import { a, n, table, tr, wrapBody } from './body.js';
-import { clip, conferencePath, esc, playerPath, SITE_NAME, teamPath } from './util.js';
+import { clip, conferencePath, divisionLabel, esc, playerPath, SITE_NAME, teamPath } from './util.js';
+import { formatStat, seoStat } from './statNames.js';
 import { proPaths } from './pro/pages.js';
 import { firstSitemapSeason, SITEMAP_LEAGUE_IDS } from './pro/scope.js';
 import { collegeTeamOfWeek } from '../college/teamOfWeek.js';
@@ -42,11 +43,18 @@ export function makeExtraSeo(db: Db) {
       const cs = await q.conferences(db, { season });
       return { season, conferences: cs };
     },
-    async leaders(season: number) {
-      const lists: { gender: 'm' | 'w'; stat: string; rows: any[] }[] = [];
-      for (const gender of ['m', 'w'] as const) for (const stat of ['goals', 'assists', 'points']) lists.push({ gender, stat, rows: (await q.leaders(db, { season, gender, stat, limit: 25 })).rows });
-      const sl = await slugs(db, lists.flatMap((l) => l.rows.map((r) => r.player_id)));
-      return { season, lists, slugs: sl };
+    /** /leaders: goals, assists and points for men and women, or the list the query asks for (leadersQuery). */
+    async leaders(season: number, query: LeadersQuery = DEFAULT_LEADERS) {
+      const lists: { gender: 'm' | 'w'; stat: string; rows: any[]; min_sample: string | null }[] = [];
+      const genders = query.gender ? [query.gender] : (['m', 'w'] as const);
+      const stats = query.stat ? [query.stat] : query.kind === 'team' ? ['w'] : ['goals', 'assists', 'points'];
+      const limit = genders.length * stats.length === 1 ? 50 : 25;
+      for (const gender of genders) for (const stat of stats) {
+        const r = await q.leaders(db, { season, gender, stat, kind: query.kind, division: query.division ?? undefined, limit });
+        lists.push({ gender, stat: r.stat, rows: r.rows, min_sample: (r as { min_sample?: string | null }).min_sample ?? null });
+      }
+      const sl = query.kind === 'team' ? new Map<string, string>() : await slugs(db, lists.flatMap((l) => l.rows.map((r) => r.player_id)));
+      return { season, query, lists, slugs: sl };
     },
     async players(season: number) {
       const lists: { gender: 'm' | 'w'; rows: any[] }[] = [];
@@ -146,15 +154,87 @@ export function conferencesBody(d: P<'conferences'>, ctx: HeadContext) {
   return wrapBody('conference', [...college, { name: 'Conferences', path: '/conferences' }], `<h1>College Soccer Conferences ${esc(d.season)}</h1><p>Every NCAA soccer conference, with its members and who leads the table. Open one for its standings, matches, players and teams.</p>${parts.join('')}`);
 }
 
-const LABEL: Record<string, string> = { goals: 'Goals', assists: 'Assists', points: 'Points' };
+// ---------- leaders ----------
+/** The /leaders filters the server render follows (2026-12-21: crawlers and AI readers get the list a link asks for,
+ *  not always the default). The same parameters as the app (ui/src/pages/rankings/LeadersView.tsx): kind (player or
+ *  team), stat, per90=1, division (d1/d2/d3) and gender (m/w). Anything unknown is the default. */
+export interface LeadersQuery { kind: 'player' | 'team'; stat: string | null; division: 'd1' | 'd2' | 'd3' | null; gender: 'm' | 'w' | null }
+export const DEFAULT_LEADERS: LeadersQuery = { kind: 'player', stat: null, division: null, gender: null };
+const PER90: Record<string, string> = { goals: 'goals_p90', assists: 'assists_p90', points: 'points_p90', shots: 'shots_p90', sog: 'sog_p90', saves: 'saves_p90' };
+const KEEPER_STATS = new Set(['gaa', 'save_pct', 'saves', 'saves_p90', 'ga', 'shutouts', 'clean_sheets', 'gk_minutes', 'pct_gaa', 'pct_save_pct']);
+
+export function leadersQuery(raw: unknown): LeadersQuery {
+  const get = (k: string) => { const v = (raw as Record<string, unknown> | null | undefined)?.[k]; return typeof v === 'string' ? v : null; };
+  const kind = get('kind') === 'team' ? 'team' : 'player';
+  const allow = kind === 'team' ? q.TEAM_STATS : q.PLAYER_STATS;
+  const asked = get('stat');
+  let stat = asked && allow.includes(asked) ? asked : null;
+  // Per 90 reads the per-90 version of the stat (goals when none is named), as the app does.
+  if (kind === 'player' && get('per90') === '1' && PER90[stat ?? 'goals']) stat = PER90[stat ?? 'goals']!;
+  const div = get('division'), g = get('gender');
+  return { kind, stat, division: div === 'd1' || div === 'd2' || div === 'd3' ? div : null, gender: g === 'm' || g === 'w' ? g : null };
+}
+const isDefaultLeaders = (lq: LeadersQuery) => lq.kind === 'player' && !lq.stat && !lq.division && !lq.gender;
+/** The query's canonical form (fixed order, defaults left out): the cache key and the canonical link. */
+export function leadersQueryString(lq: LeadersQuery, season?: number, currentSeason?: number): string {
+  const p = new URLSearchParams();
+  if (lq.kind === 'team') p.set('kind', 'team');
+  if (lq.stat) p.set('stat', lq.stat);
+  if (lq.division) p.set('division', lq.division);
+  if (lq.gender) p.set('gender', lq.gender);
+  if (season && currentSeason && season !== currentSeason) p.set('season', String(season));
+  return p.toString();
+}
+/** "Women's Division I", "Division II", "Men's" or "" for the scope of a leaders list. */
+const leadersScope = (lq: LeadersQuery) => [lq.gender ? G[lq.gender] : null, lq.division ? divisionLabel(lq.division) : null].filter(Boolean).join(' ');
+const leaderName = (r: any, kind: 'player' | 'team') => (kind === 'team' ? r.program_name : r.display_name) as string;
+/** "Goals against average" as a heading: "Goals Against Average" (small words stay lower case). */
+const titleCase = (s: string) => s.split(' ').map((w, i) => (i > 0 && /^(per|of|in|by|vs|and|for|at|the)$/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+
 export function leadersHead(d: P<'leaders'>, ctx: HeadContext) {
-  const top = d.lists.find((l) => l.gender === 'm' && l.stat === 'goals')?.rows[0];
-  return page(ctx, '/leaders', `College Soccer Stat Leaders ${d.season}: Goals, Assists, Points${SUFFIX}`, `NCAA soccer leaders for ${d.season}, men's and women's, every division${top ? `. ${top.display_name} of ${top.program_name} leads the men in goals with ${top.goals}` : ''}.`, [...college, { name: 'Leaders', path: '/leaders' }]);
+  const lq = d.query ?? DEFAULT_LEADERS;
+  const crumbs = [...college, { name: 'Leaders', path: '/leaders' }];
+  if (isDefaultLeaders(lq)) {
+    const top = d.lists.find((l) => l.gender === 'm' && l.stat === 'goals')?.rows[0];
+    return page(ctx, '/leaders', `College Soccer Stat Leaders ${d.season}: Goals, Assists, Points${SUFFIX}`, `NCAA soccer leaders for ${d.season}, men's and women's, every division${top ? `. ${top.display_name} of ${top.program_name} leads the men in goals with ${top.goals}` : ''}.`, crumbs);
+  }
+  const qs = leadersQueryString(lq, d.season, ctx.currentSeason);
+  const path = `/leaders${qs ? `?${qs}` : ''}`;
+  const scope = leadersScope(lq);
+  const team = lq.kind === 'team' ? 'Team ' : '';
+  const first = d.lists[0];
+  const def = first ? seoStat(lq.kind, first.stat) : null;
+  const what = lq.stat && def ? titleCase(def.label) : lq.kind === 'team' ? 'Wins' : 'Goals, Assists, Points';
+  const title = lq.stat
+    ? `${scope ? `${scope} ` : ''}College Soccer ${team}${what} Leaders ${d.season}${SUFFIX}`
+    : `${scope ? `${scope} ` : ''}College Soccer ${team}Stat Leaders ${d.season}: ${what}${SUFFIX}`;
+  const top = first?.rows[0];
+  const lead = top && def && first ? `. ${leaderName(top, lq.kind)}${lq.kind === 'player' && top.program_name ? ` of ${top.program_name}` : ''} leads${lq.gender ? '' : ` the ${first.gender === 'w' ? 'women' : 'men'}`} with ${formatStat(def, top[first.stat])}${lq.stat ? '' : ` ${def.label.toLowerCase()}`}` : '';
+  const description = `NCAA ${scope ? `${scope.replace("Men's", "men's").replace("Women's", "women's")} ` : ''}soccer ${lq.kind === 'team' ? 'team ' : ''}leaders in ${what.toLowerCase()} for ${d.season}${lq.gender ? '' : ", men's and women's"}${lq.division ? '' : ', every division'}${lead}.`;
+  return page(ctx, path, title, description, crumbs);
 }
 export function leadersBody(d: P<'leaders'>, ctx: HeadContext) {
-  const lists = d.lists.map((l) => `<h2>${G[l.gender]} ${LABEL[l.stat]}</h2>${table(`${G[l.gender]} ${LABEL[l.stat]!.toLowerCase()} leaders ${d.season}`, ['#', 'Player', 'Team', LABEL[l.stat]!, 'Games'],
-    l.rows.map((r, i) => tr([n(i + 1), d.slugs.get(r.player_id) ? a(playerPath(d.slugs.get(r.player_id)!), r.display_name) : esc(r.display_name), r.school_seo ? a(teamPath({ school_seo: r.school_seo, gender: r.gender }, d.season, ctx.currentSeason), r.program_name) : esc(r.program_name), n(r[l.stat]), n(r.gp)])))}`).join('');
-  return wrapBody('rankings', [...college, { name: 'Leaders', path: '/leaders' }], `<h1>College Soccer Leaders ${esc(d.season)}</h1><p>Goals, assists and points across every NCAA division, men's and women's. Every other stat, per 90 and by position or class, is on the page.</p>${lists}`);
+  const lq = d.query ?? DEFAULT_LEADERS;
+  const crumbs = [...college, { name: 'Leaders', path: '/leaders' }];
+  const list = (l: P<'leaders'>['lists'][number]) => {
+    const def = seoStat(lq.kind, l.stat);
+    const keeper = lq.kind === 'player' && KEEPER_STATS.has(l.stat) && l.stat !== 'gk_minutes';
+    const heading = `${lq.division ? `${G[l.gender]} ${divisionLabel(lq.division)}` : G[l.gender]} ${lq.kind === 'team' ? 'team ' : ''}${def.label.toLowerCase()}`;
+    const cols = lq.kind === 'team' ? ['#', 'Team', def.label, 'Games'] : ['#', 'Player', 'Team', def.label, 'Games', ...(keeper ? ['Minutes in goal'] : [])];
+    const team = (r: any) => (r.school_seo ? a(teamPath({ school_seo: r.school_seo, gender: r.gender }, d.season, ctx.currentSeason), r.program_name) : esc(r.program_name));
+    const rows = l.rows.map((r, i) => tr(lq.kind === 'team'
+      ? [n(i + 1), team(r), esc(formatStat(def, r[l.stat])), n(r.gp)]
+      : [n(i + 1), d.slugs.get(r.player_id) ? a(playerPath(d.slugs.get(r.player_id)!), r.display_name) : esc(r.display_name), team(r), esc(formatStat(def, r[l.stat])), n(r.gp), ...(keeper ? [n(r.gk_minutes)] : [])]));
+    return `<h2>${esc(heading.charAt(0).toUpperCase() + heading.slice(1))}</h2>${l.min_sample ? `<p>${esc(`Players with ${l.min_sample}.`)}</p>` : ''}${table(`${heading} leaders ${d.season}`, cols, rows)}`;
+  };
+  if (isDefaultLeaders(lq)) {
+    return wrapBody('rankings', crumbs, `<h1>College Soccer Leaders ${esc(d.season)}</h1><p>Goals, assists and points across every NCAA division, men's and women's. Every other stat, per 90 and by position or class, is on the page.</p>${d.lists.map(list).join('')}`);
+  }
+  const scope = leadersScope(lq);
+  const what = lq.stat ? titleCase(seoStat(lq.kind, lq.stat).label) : lq.kind === 'team' ? 'Wins' : 'Goals, Assists and Points';
+  const h1 = `${scope ? `${scope} ` : 'College Soccer '}${lq.kind === 'team' ? 'Team ' : ''}${what} Leaders ${d.season}`;
+  const intro = `<p>${esc(`NCAA soccer${lq.division ? `, ${divisionLabel(lq.division)}` : ', every division'}${lq.gender ? `, ${G[lq.gender].toLowerCase()}` : ", men's and women's"}.`)} ${a('/leaders', 'All leaders')}.</p>`;
+  return wrapBody('rankings', crumbs, `<h1>${esc(h1)}</h1>${intro}${d.lists.map(list).join('')}`);
 }
 
 export function playersHead(d: P<'players'>, ctx: HeadContext) {
