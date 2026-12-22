@@ -48,3 +48,14 @@ export function formatStat(def: SeoStatDef, v: unknown): string {
   if (v == null || v === '' || !Number.isFinite(Number(v))) return '–';
   return def.pct ? `${(Number(v) * 100).toFixed(1)}%` : Number(v).toFixed(def.decimals ?? 0);
 }
+
+/** The leader lists the server-rendered /leaders page links to and core.xml lists (2026-12-21), so crawlers and AI
+ *  readers can reach each one: these player stats for every division, men's and women's. The query string is in
+ *  leadersQueryString's canonical order (stat, division, gender). Every stat must be in PLAYER_STATS (src/ui/queries.ts). */
+export const LEADER_LINK_STATS = ['goals', 'assists', 'points', 'gwg', 'shots', 'saves', 'save_pct', 'gaa', 'shutouts'] as const;
+export const LEADER_LINK_SCOPES = [
+  { gender: 'm', division: 'd1' }, { gender: 'm', division: 'd2' }, { gender: 'm', division: 'd3' },
+  { gender: 'w', division: 'd1' }, { gender: 'w', division: 'd2' }, { gender: 'w', division: 'd3' },
+] as const;
+export const leaderLinkPath = (stat: string, division: string, gender: string) => `/leaders?stat=${stat}&division=${division}&gender=${gender}`;
+export const leaderLinkPaths = (): string[] => LEADER_LINK_SCOPES.flatMap((s) => LEADER_LINK_STATS.map((st) => leaderLinkPath(st, s.division, s.gender)));

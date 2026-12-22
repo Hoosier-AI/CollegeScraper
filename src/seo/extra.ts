@@ -13,7 +13,7 @@ import { rpiTable } from '../ui/rpi.js';
 import { abs, breadcrumbs, NOINDEX, ogImage, SUFFIX, type HeadContext, type HeadMeta } from './head.js';
 import { a, n, table, tr, wrapBody } from './body.js';
 import { clip, conferencePath, divisionLabel, esc, playerPath, SITE_NAME, teamPath } from './util.js';
-import { formatStat, seoStat } from './statNames.js';
+import { formatStat, LEADER_LINK_SCOPES, LEADER_LINK_STATS, leaderLinkPath, seoStat } from './statNames.js';
 import { proPaths } from './pro/pages.js';
 import { firstSitemapSeason, SITEMAP_LEAGUE_IDS } from './pro/scope.js';
 import { collegeTeamOfWeek } from '../college/teamOfWeek.js';
@@ -213,6 +213,11 @@ export function leadersHead(d: P<'leaders'>, ctx: HeadContext) {
   const description = `NCAA ${scope ? `${scope.replace("Men's", "men's").replace("Women's", "women's")} ` : ''}soccer ${lq.kind === 'team' ? 'team ' : ''}leaders in ${what.toLowerCase()} for ${d.season}${lq.gender ? '' : ", men's and women's"}${lq.division ? '' : ', every division'}${lead}.`;
   return page(ctx, path, title, description, crumbs);
 }
+/** Links to every list in LEADER_LINK_STATS x LEADER_LINK_SCOPES, one line per gender and division. */
+function leaderLinks(): string {
+  const lines = LEADER_LINK_SCOPES.map((s) => `<li>${esc(`${G[s.gender]} ${divisionLabel(s.division)}`)}: ${LEADER_LINK_STATS.map((st) => a(leaderLinkPath(st, s.division, s.gender), seoStat('player', st).label)).join(' · ')}</li>`);
+  return `<h2>More leader lists</h2><ul>${lines.join('')}</ul>`;
+}
 export function leadersBody(d: P<'leaders'>, ctx: HeadContext) {
   const lq = d.query ?? DEFAULT_LEADERS;
   const crumbs = [...college, { name: 'Leaders', path: '/leaders' }];
@@ -228,13 +233,13 @@ export function leadersBody(d: P<'leaders'>, ctx: HeadContext) {
     return `<h2>${esc(heading.charAt(0).toUpperCase() + heading.slice(1))}</h2>${l.min_sample ? `<p>${esc(`Players with ${l.min_sample}.`)}</p>` : ''}${table(`${heading} leaders ${d.season}`, cols, rows)}`;
   };
   if (isDefaultLeaders(lq)) {
-    return wrapBody('rankings', crumbs, `<h1>College Soccer Leaders ${esc(d.season)}</h1><p>Goals, assists and points across every NCAA division, men's and women's. Every other stat, per 90 and by position or class, is on the page.</p>${d.lists.map(list).join('')}`);
+    return wrapBody('rankings', crumbs, `<h1>College Soccer Leaders ${esc(d.season)}</h1><p>Goals, assists and points across every NCAA division, men's and women's. Every other stat, per 90 and by position or class, is on the page.</p>${d.lists.map(list).join('')}${leaderLinks()}`);
   }
   const scope = leadersScope(lq);
   const what = lq.stat ? titleCase(seoStat(lq.kind, lq.stat).label) : lq.kind === 'team' ? 'Wins' : 'Goals, Assists and Points';
   const h1 = `${scope ? `${scope} ` : 'College Soccer '}${lq.kind === 'team' ? 'Team ' : ''}${what} Leaders ${d.season}`;
   const intro = `<p>${esc(`NCAA soccer${lq.division ? `, ${divisionLabel(lq.division)}` : ', every division'}${lq.gender ? `, ${G[lq.gender].toLowerCase()}` : ", men's and women's"}.`)} ${a('/leaders', 'All leaders')}.</p>`;
-  return wrapBody('rankings', crumbs, `<h1>${esc(h1)}</h1>${intro}${d.lists.map(list).join('')}`);
+  return wrapBody('rankings', crumbs, `<h1>${esc(h1)}</h1>${intro}${d.lists.map(list).join('')}${leaderLinks()}`);
 }
 
 export function playersHead(d: P<'players'>, ctx: HeadContext) {
