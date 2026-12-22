@@ -131,8 +131,9 @@ async function syncOne(ctx: JobContext, fetcher: ReturnType<typeof makeFetcher>,
   const resolveOpponent = makeResolver(aliasIndex, { gender: p.gender, ownDivision: division, ownConference, divisionOf, conferenceOf });
   let boxScoreUrls: { url: string; gameId: string; date: string }[] = [];
   if (stages.has('schedule') || stages.has('boxscores')) {
-    // Placeholder rows ("TBD", "Semifinals", "MAC Tournament") are dropped unless the game was actually played.
-    const entries = (await adapter.schedule(fetcher, site)).filter((e) => inSeason(e.date, season) && !(e.state !== 'final' && isPlaceholderOpponent(e.opponentName)));
+    // Placeholder rows ("TBD", "Semifinals", "MAC Tournament") are dropped unless the game was actually played: a
+    // result, not only a "final" state (a past slot the team never reached is marked complete with no score).
+    const entries = (await adapter.schedule(fetcher, site)).filter((e) => inSeason(e.date, season) && !((e.state !== 'final' || !e.result) && isPlaceholderOpponent(e.opponentName)));
     const opener = seasonOpeners[`${p.gender}_${division}`];
     for (const e of entries) if (isExhibitionName(e.opponentName) || (opener && e.date < opener)) e.isExhibition = true;
     const w = await writeSchedule(db, { programId: p.id, season, gender: p.gender, division, host: site.host, entries, resolveOpponent, existing: games });

@@ -1,7 +1,7 @@
 // /leaders server render follows the query (2026-12-21), and the latest poll shows each team's current record.
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_LEADERS, leadersBody, leadersHead, leadersQuery, leadersQueryString } from '../src/seo/extra.js';
-import { latestPollRecord, recordGames } from '../src/college/pollRecord.js';
+import { latestPollRecord } from '../src/college/pollRecord.js';
 
 const ctx = { baseUrl: 'https://www.plaibook.live', currentSeason: 2026 };
 const keeper = { player_id: 'p1', display_name: 'Ava de Leest', program_name: 'Boise St.', school_seo: 'boise-st', gender: 'w', gp: 20, gk_minutes: 1777, gaa: 0.3, goals: 0 };
@@ -53,14 +53,33 @@ describe('latestPollRecord', () => {
     expect(latestPollRecord('14-4-6', { w: 15, l: 4, t: 6 })).toBe('15-4-6');
     expect(latestPollRecord('13-3-7', { w: 13, l: 4, t: 7 })).toBe('13-4-7');
   });
-  it("keeps USC's record where ours is missing a game, or there is none", () => {
-    expect(latestPollRecord('17-3-2', { w: 16, l: 3, t: 2 })).toBe('17-3-2');
+  it("shows ours even with fewer games than USC printed, and USC's where we have none", () => {
+    // Ohio St. women 2026: USC printed 17-3-2; the school and NCAA.com have 16-3-2.
+    expect(latestPollRecord('17-3-2', { w: 16, l: 3, t: 2 })).toBe('16-3-2');
     expect(latestPollRecord('17-3-2', null)).toBe('17-3-2');
     expect(latestPollRecord(null, { w: 9, l: 1, t: 0 })).toBeNull();
   });
-  it('counts games in a printed record', () => {
-    expect(recordGames('14-4-6')).toBe(24);
-    expect(recordGames('17-3')).toBe(20);
-    expect(recordGames('RV')).toBeNull();
+});
+
+describe('reconcile clean-ups', async () => {
+  const { rescheduleLeftovers, isEmptySlot } = await import('../src/jobs/reconcileGames.js');
+  const mit = 'mit', wel = 'wellesley';
+  const old = { id: 'old', game_date: '2026-09-26', status: 'scheduled', home_program_id: mit, away_program_id: wel, home_score: null, ncaa_contest_id: null, source_of_truth: null, created_at: '2026-09-15T20:11:35Z' };
+  const played = { id: 'new', game_date: '2026-09-30', home_program_id: mit, away_program_id: wel, created_at: '2026-09-25T13:22:01Z' };
+  it('finds the old date of a rescheduled game', () => {
+    expect(rescheduleLeftovers([old], [played], '2026-12-21').map((g) => g.id)).toEqual(['old']);
+  });
+  it('keeps a rematch stored after the first meeting, a future game, a linked or scored one', () => {
+    expect(rescheduleLeftovers([{ ...old, created_at: '2026-10-01T00:00:00Z' }], [played], '2026-12-21')).toEqual([]);
+    expect(rescheduleLeftovers([old], [played], '2026-09-20')).toEqual([]);
+    expect(rescheduleLeftovers([{ ...old, ncaa_contest_id: 6614470 }], [played], '2026-12-21')).toEqual([]);
+    expect(rescheduleLeftovers([{ ...old, home_score: 1 }], [played], '2026-12-21')).toEqual([]);
+    expect(rescheduleLeftovers([old], [{ ...played, game_date: '2026-10-30' }], '2026-12-21')).toEqual([]);
+  });
+  it('knows an empty tournament slot from a non-NCAA opponent', () => {
+    expect(isEmptySlot({ home_program_id: null, away_program_id: 'x', home_name: 'NCAA Quarterfinals @ campus sites', away_name: null })).toBe(true);
+    expect(isEmptySlot({ home_program_id: null, away_program_id: 'x', home_name: 'GNAC TBA1', away_name: null })).toBe(true);
+    expect(isEmptySlot({ home_program_id: null, away_program_id: 'x', home_name: 'TBA @ TBA', away_name: null })).toBe(true);
+    expect(isEmptySlot({ home_program_id: null, away_program_id: 'x', home_name: 'Bellevue', away_name: null })).toBe(false);
   });
 });

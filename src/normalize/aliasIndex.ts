@@ -129,9 +129,9 @@ export function cleanOpponentName(raw: string): string {
   return s.trim();
 }
 
-/** "Drake (Exh.)", "Hawkeye (Exhibition)", "Alumni scrimmage": not a counted game. */
+/** "Drake (Exh.)", "Simpson (Ex.)", "Hawkeye (Exhibition)", "Alumni scrimmage": not a counted game. */
 export function isExhibitionName(raw: string): boolean {
-  return /\((?:exh\.?|exhib\.?|exhibition|scrimmage)\)|\bexhibition\b|\bscrimmage\b/i.test(String(raw ?? ''));
+  return /\((?:ex\.?|exh\.?|exhib\.?|exhibition|scrimmage)\)|\bexhibition\b|\bscrimmage\b/i.test(String(raw ?? ''));
 }
 
 let programTokens = new Map<string, { id: string; names: string[][] }[]>();
@@ -157,6 +157,8 @@ export function isPlaceholderOpponent(name: string): boolean {
   if (PLACEHOLDER_EXACT.test(n)) return true;
   if (PLACEHOLDER_SUFFIX.test(n) && !/\(/.test(n)) return true;
   if (UNDECIDED.test(n)) return true;
+  // A slot still to be filled anywhere in the name: "GNAC TBA1", "TBA @ TBA", "SUNYAC TBD" (2026 schedules).
+  if (/\b(?:tba|tbd)\d*\b/i.test(n)) return true;
   if (CONFERENCE_LIKE.test(n)) return true;
   if (isExhibitionName(n)) return true;
   if (knownConferenceKeys.has(teamKey(n))) return true;

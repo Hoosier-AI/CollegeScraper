@@ -4,7 +4,8 @@ import { selectAll, kvSet } from '../db/client.js';
 import { updateGame, listProgramSeasons, isOthersFixture, relinkGamePlayers } from '../db/repos.js';
 import { nameKey } from '../normalize/names.js';
 import { currentSeason, eastern } from './seasons.js';
-import { isExhibitionName } from '../normalize/aliasIndex.js';
+import { isExhibitionName, isPlaceholderOpponent, setKnownConferences } from '../normalize/aliasIndex.js';
+import { listConferences } from '../db/standingsRepo.js';
 import { classifySeason } from './classifyPostseason.js';
 
 interface G { id: string; status: string; home_program_id: string | null; away_program_id: string | null; home_score: number | null; away_score: number | null; ncaa_contest_id?: number | null; source_of_truth: string | null; site_fetched_at: string | null; ncaa_fetched_at: string | null; conference_game: boolean; postseason: boolean; tournament: string | null }
@@ -512,7 +513,7 @@ export async function mergeGameInto(db: JobContext['db'], keep: { id: string; ho
 export async function repairFixtures(ctx: JobContext, season: number): Promise<void> {
   const db = ctx.db;
   const today = eastern().date;
-  const rows = await selectAll<any>(db, 'college_games', 'id,game_date,status,home_program_id,away_program_id,home_name,away_name,home_score,away_score,ncaa_contest_id,source_of_truth',
+  const rows = await selectAll<any>(db, 'college_games', 'id,game_date,status,home_program_id,away_program_id,home_name,away_name,home_score,away_score,ncaa_contest_id,source_of_truth,created_at',
     (q) => q.eq('season', season).is('source_of_truth', null).neq('status', 'final'));
   const junk = rows.filter((g) => !g.ncaa_contest_id && ((g.home_program_id && g.home_program_id === g.away_program_id) || isOthersFixture(g.home_name ?? '') || isOthersFixture(g.away_name ?? '')));
   for (let i = 0; i < junk.length; i += 100) await db.from('college_games').delete().in('id', junk.slice(i, i + 100).map((g) => g.id));
@@ -520,11 +521,59 @@ export async function repairFixtures(ctx: JobContext, season: number): Promise<v
   // A scrimmage or exhibition stored before the site sync learned to skip them, its name still saying so ("Schreiner
   // University (Scrimmage)" 0-1 Concordia (TX), 2026-08-30, a loss on Schreiner's record). Never one NCAA.com linked.
   const named = await selectAll<{ id: string; home_name: string | null; away_name: string | null }>(db, 'college_games', 'id,home_name,away_name',
-    (q) => q.eq('season', season).is('ncaa_contest_id', null).or('home_name.ilike.*scrimmage*,away_name.ilike.*scrimmage*,home_name.ilike.*exh*,away_name.ilike.*exh*'));
+    (q) => q.eq('season', season).is('ncaa_contest_id', null).or('home_name.ilike.*scrimmage*,away_name.ilike.*scrimmage*,home_name.ilike.*exh*,away_name.ilike.*exh*,home_name.ilike.*ex.*,away_name.ilike.*ex.*'));
   const exh = named.filter((g) => isExhibitionName(g.home_name ?? '') || isExhibitionName(g.away_name ?? ''));
   for (let i = 0; i < exh.length; i += 100) await db.from('college_games').delete().in('id', exh.slice(i, i + 100).map((g) => g.id));
   ctx.inc('named_exhibitions_deleted', exh.length);
+  // Rescheduled games left behind (2026-12-21). A school's schedule matches a stored game a day either side
+  // (findGame); a game moved further is stored again on its new day, and the row on the old day stayed "scheduled"
+  // for ever: MIT v Wellesley on 2026-09-26, played 2026-09-30, still on MIT's schedule as an unplayed game.
+  const finals = await selectAll<{ id: string; game_date: string; home_program_id: string; away_program_id: string; created_at: string }>(db, 'college_games', 'id,game_date,home_program_id,away_program_id,created_at',
+    (q) => q.eq('season', season).eq('status', 'final').not('home_program_id', 'is', null).not('away_program_id', 'is', null));
+  const moved = rescheduleLeftovers(rows, finals, today);
+  const movedIds: string[] = [];
+  for (const g of moved) {
+    const { count } = await db.from('college_game_team_stats').select('game_id', { count: 'exact', head: true }).eq('game_id', g.id);
+    if (!count) movedIds.push(g.id);
+  }
+  for (let i = 0; i < movedIds.length; i += 100) await db.from('college_games').delete().in('id', movedIds.slice(i, i + 100));
+  ctx.inc('reschedule_leftovers_deleted', movedIds.length);
+  // Tournament slots a team never reached ("GNAC Semifinals", "NCAA Quarterfinals @ campus sites", "GNAC TBA1"),
+  // stored as a final with no score and no opponent because the school's schedule marked the past slot complete.
+  setKnownConferences((await listConferences(db)).map((c) => c.name));
+  const slots = await selectAll<{ id: string; home_program_id: string | null; away_program_id: string | null; home_name: string | null; away_name: string | null }>(db, 'college_games', 'id,home_program_id,away_program_id,home_name,away_name',
+    (q) => q.eq('season', season).eq('status', 'final').is('home_score', null).is('away_score', null).is('ncaa_contest_id', null).or('home_program_id.is.null,away_program_id.is.null'));
+  const empty = slots.filter(isEmptySlot);
+  const slotIds: string[] = [];
+  for (const g of empty) {
+    const { count } = await db.from('college_game_team_stats').select('game_id', { count: 'exact', head: true }).eq('game_id', g.id);
+    if (!count) slotIds.push(g.id);
+  }
+  for (let i = 0; i < slotIds.length; i += 100) await db.from('college_games').delete().in('id', slotIds.slice(i, i + 100));
+  ctx.inc('empty_tournament_slots_deleted', slotIds.length);
   const scored = rows.filter((g) => g.status === 'scheduled' && g.game_date < today && g.home_score != null && g.away_score != null);
   for (const g of scored) await updateGame(db, g.id, { status: 'final' });
   ctx.inc('scored_fixtures_finalized', scored.length);
+}
+
+const pairOf = (g: { home_program_id: string | null; away_program_id: string | null }) => [g.home_program_id, g.away_program_id].sort().join('|');
+const dayGap = (a: string, b: string) => Math.abs(Date.parse(`${a.slice(0, 10)}T00:00:00Z`) - Date.parse(`${b.slice(0, 10)}T00:00:00Z`)) / 86400_000;
+
+/** Unplayed rows on a day already past that a game between the same two teams, stored after them and played within
+ *  two weeks, replaced: the old date of a rescheduled game. Never a row NCAA.com links, one with a score, or one a
+ *  box score made the truth; a rematch arranged after the first meeting (a conference tournament) is stored after
+ *  that final, so the "stored after" test keeps it. */
+export function rescheduleLeftovers<T extends { id: string; game_date: string; status: string; home_program_id: string | null; away_program_id: string | null; home_score: number | null; ncaa_contest_id: number | null; source_of_truth?: string | null; created_at: string }>(
+  rows: T[], finals: { id: string; game_date: string; home_program_id: string | null; away_program_id: string | null; created_at: string }[], today: string): T[] {
+  const byPair = new Map<string, typeof finals>();
+  for (const f of finals) if (f.home_program_id && f.away_program_id) byPair.set(pairOf(f), [...(byPair.get(pairOf(f)) ?? []), f]);
+  return rows.filter((g) => (g.status === 'scheduled' || g.status === 'postponed') && g.game_date < today && g.home_score == null && !g.ncaa_contest_id && !g.source_of_truth
+    && !!g.home_program_id && !!g.away_program_id
+    && (byPair.get(pairOf(g)) ?? []).some((f) => f.id !== g.id && dayGap(f.game_date, g.game_date) >= 1 && dayGap(f.game_date, g.game_date) <= 14 && f.created_at > g.created_at));
+}
+
+/** A final with no score, no NCAA.com contest and an empty side named as a tournament slot, not a team. */
+export function isEmptySlot(g: { home_program_id: string | null; away_program_id: string | null; home_name: string | null; away_name: string | null }): boolean {
+  const name = g.home_program_id == null ? g.home_name : g.away_program_id == null ? g.away_name : null;
+  return name != null && isPlaceholderOpponent(name);
 }
