@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as queries from '../src/ui/queries.js';
 import { makeExtraSeo, leadersQuery } from '../src/seo/extra.js';
 import { forgetMemo } from '../src/pro/memo.js';
-import { leaderWarmPaths, LEADERS_STALE_MS, WARM_EVERY_MS, warmLeaders } from '../src/ui/leadersWarm.js';
+import { leaderWarmPaths, pageWarmPaths, LEADERS_STALE_MS, WARM_EVERY_MS, warmLeaders } from '../src/ui/leadersWarm.js';
 
 vi.mock('../src/ui/queries.js', async (load) => ({ ...(await load<typeof queries>()), leaders: vi.fn() }));
 const leaders = vi.mocked(queries.leaders);
@@ -42,7 +42,7 @@ describe('warming', () => {
     expect(WARM_EVERY_MS + p.length * 5000).toBeLessThan(LEADERS_STALE_MS);
   });
   it('goes one at a time, survives a failure and stops when told', async () => {
-    const all = leaderWarmPaths(2026).length;
+    const all = leaderWarmPaths(2026).length + pageWarmPaths(2026).length;
     let n = 0;
     expect(await warmLeaders(async () => { if (++n === 2) throw new Error('x'); }, 2026, never, 0)).toBe(all - 1);
     const c = new AbortController();

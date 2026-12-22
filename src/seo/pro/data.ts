@@ -1,5 +1,6 @@
 // What the /pro server-rendered pages and the pro sitemaps read. The page models come straight from
 // src/pro/queries.ts (the same reads the app's /api/pro routes use); the sitemap lists only indexable pages.
+import { memo, memoKey } from '../../pro/memo.js';
 import type { Db } from '../../db/client.js';
 import { selectAll, selectRange } from '../../db/client.js';
 import * as Q from '../../pro/queries.js';
@@ -88,7 +89,7 @@ export class DbProSeoData implements ProSeoData {
   player(slug: string) { return Q.player(this.db, slug); }
   match(slug: string) { return Q.match(this.db, slug); }
   renamedSlug(kind: Q.ProKind, slug: string) { return Q.renamedSlug(this.db, kind, slug); }
-  leaders(f: Q.LeadersFilter) { return Q.leaders(this.db, f); }
+  leaders(f: Q.LeadersFilter) { return memo(memoKey('seo:pro-leaders', f), () => Q.leaders(this.db, f), { stale: 3 * 3600_000 }); }
   countries() { return Q.countries(this.db); }
   country(slug: string) { return Q.country(this.db, slug); }
   college() { return Q.collegeHub(this.db); }

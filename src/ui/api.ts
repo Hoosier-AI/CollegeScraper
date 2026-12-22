@@ -133,7 +133,7 @@ export function registerUiApi(app: FastifyInstance, opts: UiApiOptions | ((h: st
     if (badConference(req.query.conference)) return reply.code(400).send({ error: 'conference must be a uuid' });
     const f = { season: s, gender: str(req.query.gender), division: str(req.query.division), conference: str(req.query.conference), q: str(req.query.q), members: req.query.members !== 'all' };
     cache(reply, 120);
-    return shared(req, 'programs', f, 120_000, () => q.programs(getDb(), f));
+    return shared(req, 'programs', f, 120_000, () => q.programs(getDb(), f), LEADERS_STALE_MS);
   });
   app.get<{ Params: { id: string }; Querystring: Record<string, string> }>('/api/programs/:id', async (req, reply) => {
     if (!UUID.test(req.params.id)) return reply.code(400).send({ error: 'bad id' });
@@ -186,7 +186,9 @@ export function registerUiApi(app: FastifyInstance, opts: UiApiOptions | ((h: st
   app.get<{ Querystring: Record<string, string> }>('/api/transfers', async (req, reply) => {
     const s = season(req.query.season); if (!s) return reply.code(400).send({ error: 'season required' });
     const conf = str(req.query.conference);
-    return reply.header('Cache-Control', 'public, max-age=300').send(await q.transfersFeed(getDb(), { season: s, gender: str(req.query.gender), division: str(req.query.division), conference: conf && UUID.test(conf) ? conf : undefined, q: str(req.query.q), limit: req.query.limit, offset: req.query.offset }));
+    const f = { season: s, gender: str(req.query.gender), division: str(req.query.division), conference: conf && UUID.test(conf) ? conf : undefined, q: str(req.query.q), limit: req.query.limit, offset: req.query.offset };
+    cache(reply, 300);
+    return shared(req, 'transfers', f, 300_000, () => q.transfersFeed(getDb(), f), LEADERS_STALE_MS);
   });
   app.get<{ Params: { id: string }; Querystring: Record<string, string> }>('/api/programs/:id/periods', async (req, reply) => {
     const s = season(req.query.season); if (!s || !UUID.test(req.params.id)) return reply.code(400).send({ error: 'season + id required' });

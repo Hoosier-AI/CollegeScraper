@@ -3,6 +3,7 @@
 // nation, player or match page is the Pro page's model. Only the lists that differ live here.
 import type { Db } from '../db/client.js';
 import { kvGet, selectAll } from '../db/client.js';
+import { memo } from './memo.js';
 import { DRAW_MODEL_KEY, expected as eloExpected, HOME_EDGE, predict, type DrawModel } from '../sources/intl/elo.js';
 import type { LeagueLevel } from '../sources/apiFootball/leagues.js';
 import { easternDayRange, FIXTURE_SELECT, matchesByDate, toMatchRow, type ProMatchRow } from './queries.js';
@@ -273,7 +274,8 @@ export async function headToHead(db: Db, a: string, b: string, gender: 'm' | 'w'
 }
 
 /** Plaibook Elo rankings: FIFA nations that played in the last four years. */
-export async function rankings(db: Db, gender: 'm' | 'w') {
+export const rankings = (db: Db, gender: 'm' | 'w') => memo(`intl-rankings:${gender}`, () => loadRankings(db, gender), { fresh: 30 * 60_000 });
+async function loadRankings(db: Db, gender: 'm' | 'w') {
   const rows = await selectAll<{ nation: string; rating: number; rank: number; matches: number; last_match: string; change_1y: number | null; best: number; best_date: string; best_rank: number | null; best_rank_date: string | null; updated_at: string }>(db, 'intl_elo_current', 'nation,rating,rank,matches,last_match,change_1y,best,best_date,best_rank,best_rank_date,updated_at',
     (q) => q.eq('gender', gender).not('rank', 'is', null).order('rank'));
   const refs = await nationRefs(db, rows.map((r) => r.nation), gender);

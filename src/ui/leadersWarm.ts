@@ -19,10 +19,23 @@ export function leaderWarmPaths(season: number): string[] {
   return ['/leaders', ...api, ...leaderLinkPaths()];
 }
 
+/** The other busy pages whose first reader waited 1-3 s for a season's worth of rows (2026-12-22), and what their app
+ *  pages ask for as they open. Everything here is kept in the process by the route or the query behind it. */
+export function pageWarmPaths(season: number): string[] {
+  const api = (['m', 'w'] as const).flatMap((g) => [
+    `/api/transfers?season=${season}&gender=${g}&limit=50&offset=0`,
+    `/api/programs?season=${season}&gender=${g}`,
+    `/api/intl/rankings?gender=${g}`,
+    `/api/pro/referees?gender=${g}`,
+    ...['d1', 'd2', 'd3'].flatMap((d) => [`/api/records?season=${season}&gender=${g}&division=${d}`, `/api/team-of-the-week?season=${season}&gender=${g}&division=${d}`]),
+  ]);
+  return ['/players', '/transfers', '/team-of-the-week', '/rankings', '/teams', '/pro/players', '/pro/leaders', '/pro/teams', '/pro/rankings', '/pro/referees', '/referees', ...api];
+}
+
 /** One round: each path in turn with a pause after it, because a kept answer returns at once and reloads behind. */
 export async function warmLeaders(get: (path: string) => Promise<unknown>, season: number, signal: AbortSignal, gap = GAP_MS): Promise<number> {
   let done = 0;
-  for (const path of leaderWarmPaths(season)) {
+  for (const path of [...pageWarmPaths(season), ...leaderWarmPaths(season)]) {
     if (signal.aborted) break;
     try { await get(path); done++; } catch { /* the next round asks again */ }
     await new Promise((r) => setTimeout(r, gap).unref());

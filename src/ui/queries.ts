@@ -316,7 +316,9 @@ export async function leaders(db: Db, o: LeadersFilter, rowsOnly = false) {
   const stat = allow.includes(o.stat ?? '') ? o.stat! : (team ? 'w' : 'goals');
   const limit = clamp(o.limit, 1, 500, 100);
   const offset = clamp(o.offset, 0, 1_000_000, 0);
-  const view = team ? 'college_v_team_leaders' : 'college_v_player_leaders';
+  // Players come from the written-down copy of college_v_player_leaders (migration 221, refreshed every 10 minutes): the
+  // view joins seven tables over the season's players, 0.4-3 s for every filter.
+  const view = team ? 'college_v_team_leaders' : 'college_v_leader_rows';
   const term = (o.q ?? '').trim().replace(/[,()%\\]/g, '').slice(0, 60);
   const filtered = (q: any) => {
     q = q.eq('season', o.season).not(stat, 'is', null);

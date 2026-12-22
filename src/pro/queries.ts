@@ -797,6 +797,12 @@ async function matchPreview(db: Db, fx: { id: number; league_id: number; season:
 export async function search(db: Db, q: string, limit = 8, scope: Scope = 'club', gender: 'm' | 'w' | null = null) {
   const term = q.trim().slice(0, 80);
   if (term.length < 2) return { leagues: [], teams: [], players: [] };
+  // Two or three letters match tens of thousands of names (1.5 s), and everyone typing passes through them: those few are
+  // kept. Longer terms are quick, and keeping them would push the shared pages out of memory.
+  return term.length <= 3 ? memo(memoKey('pro-search', [term.toLowerCase(), limit, scope, gender]), () => findPro(db, term, limit, scope, gender)) : findPro(db, term, limit, scope, gender);
+}
+
+async function findPro(db: Db, term: string, limit: number, scope: Scope, gender: 'm' | 'w' | null) {
   const { data, error } = await db.rpc('pro_search', { p_q: term, p_limit: gender ? Math.min(60, limit * 3) : limit, p_scope: scope });
   if (error) throw new Error(error.message);
   const rows = (data ?? []) as { kind: string; id: number; name: string; slug: string; sub: string | null; logo: string | null }[];

@@ -1,6 +1,6 @@
 // Derive college_transfers: a player_season whose player has a season at a different program earlier.
 import type { JobContext } from './runner.js';
-import { selectAll, upsertChunked } from '../db/client.js';
+import { selectAll, selectIn, upsertChunked } from '../db/client.js';
 import { findTransfer } from '../identity/resolver.js';
 import { splitName } from '../normalize/names.js';
 
@@ -32,9 +32,15 @@ export async function deriveTransfers(ctx: JobContext, season: number): Promise<
   const programs = await selectAll<{ id: string; school_seo: string; gender: string; name: string }>(db, 'college_programs', 'id,school_seo,gender,name');
   const schoolNames = new Map(schools.map((s) => [s.seo, [s.name, s.long_name ?? ''].filter(Boolean)]));
   const hinted = cur.filter((r) => r.previous_school && !(prior.get(r.player_id) ?? []).length);
+  // Same-name players of the two seasons before, read from the player side in groups: asked the other way round, one name
+  // at a time, each lookup walked both seasons (1 s; 537,000 of them by 2026-12-22, the database's largest cost).
+  type Named = PsRow['college_players'] & { college_player_seasons: Omit<PsRow, 'college_players'>[] };
+  const named = hinted.length ? await selectIn<Named>(db, 'college_players', 'first_name,last_name,name_key,college_player_seasons!inner(id,player_id,program_id,season,previous_school,hometown_raw,high_school,source)', 'name_key', hinted.map((r) => r.college_players.name_key),
+    (q) => q.lt('college_player_seasons.season', season).gte('college_player_seasons.season', season - 2), 80) : [];
+  const byName = new Map<string, PsRow[]>();
+  for (const { college_player_seasons, ...who } of named) byName.set(who.name_key, [...(byName.get(who.name_key) ?? []), ...college_player_seasons.map((s) => ({ ...s, college_players: who }))]);
   for (const r of hinted) {
-    const cands = await selectAll<PsRow>(db, 'college_player_seasons', 'id,player_id,program_id,season,previous_school,hometown_raw,high_school,source,college_players!inner(first_name,last_name,name_key)',
-      (q) => q.eq('college_players.name_key', r.college_players.name_key).lt('season', season).gte('season', season - 2).neq('program_id', r.program_id));
+    const cands = (byName.get(r.college_players.name_key) ?? []).filter((c) => c.program_id !== r.program_id);
     const gender = programs.find((p) => p.id === r.program_id)?.gender;
     const m = findTransfer({
       sourceKey: r.id, sitePlayerId: null, firstName: r.college_players.first_name, lastName: r.college_players.last_name, jersey: null, positionRaw: null, classRaw: null, heightRaw: null,

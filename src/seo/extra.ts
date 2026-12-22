@@ -61,42 +61,46 @@ export function makeExtraSeo(db: Db) {
         return { season, query, lists, slugs: sl };
       }, { stale: LEADERS_STALE_MS });
     },
-    async players(season: number) {
-      const lists: { gender: 'm' | 'w'; rows: any[] }[] = [];
-      for (const gender of ['m', 'w'] as const) lists.push({ gender, rows: (await q.leaders(db, { season, gender, stat: 'minutes', limit: 100 })).rows });
-      return { season, lists, slugs: await slugs(db, lists.flatMap((l) => l.rows.map((r) => r.player_id))) };
+    players(season: number) {
+      return memo(memoKey('seo:players', season), async () => {
+        const lists: { gender: 'm' | 'w'; rows: any[] }[] = await Promise.all((['m', 'w'] as const).map(async (gender) => ({ gender, rows: (await q.leaders(db, { season, gender, stat: 'minutes', limit: 100 }, true)).rows as any[] })));
+        return { season, lists, slugs: await slugs(db, lists.flatMap((l) => l.rows.map((r) => r.player_id))) };
+      }, { stale: LEADERS_STALE_MS });
     },
-    async transfers(season: number) {
-      const lists: { gender: 'm' | 'w'; rows: any[] }[] = [];
-      for (const gender of ['m', 'w'] as const) lists.push({ gender, rows: (await q.transfersFeed(db, { season, gender, limit: 100 })).rows });
-      return { season, lists };
+    transfers(season: number) {
+      return memo(memoKey('seo:transfers', season), async () => {
+        const lists: { gender: 'm' | 'w'; rows: any[] }[] = await Promise.all((['m', 'w'] as const).map(async (gender) => ({ gender, rows: (await q.transfersFeed(db, { season, gender, limit: 100 })).rows as any[] })));
+        return { season, lists };
+      }, { stale: LEADERS_STALE_MS });
     },
     coach: (id: string) => q.coach(db, id),
     async proTeams() {
-      return { m: await pro.teamsList(db, { gender: 'm', scope: 'us' }), w: await pro.teamsList(db, { gender: 'w', scope: 'us' }) };
+      const [m, w] = await Promise.all([pro.teamsList(db, { gender: 'm', scope: 'us' }), pro.teamsList(db, { gender: 'w', scope: 'us' })]);
+      return { m, w };
     },
     async proRankings() {
-      return { us: await proElo(db, { gender: 'm', country: 'USA', limit: 50 }), world: await proElo(db, { gender: 'm', limit: 50 }), women: await proElo(db, { gender: 'w', country: 'USA', limit: 30 }) };
+      const [us, world, women] = await Promise.all([proElo(db, { gender: 'm', country: 'USA', limit: 50 }), proElo(db, { gender: 'm', limit: 50 }), proElo(db, { gender: 'w', country: 'USA', limit: 30 })]);
+      return { us, world, women };
     },
     proCoach: (id: number) => pro.proCoach(db, id),
     /** The /rankings page's live RPI and Plaibook Elo (Division I, top 25 each, men's and women's). */
-    async collegeRatings() {
-      const out: { gender: 'm' | 'w'; rpi: any[]; elo: any[] }[] = [];
-      for (const gender of ['m', 'w'] as const) {
+    collegeRatings() {
+      return memo('seo:college-ratings', () => Promise.all((['m', 'w'] as const).map(async (gender) => {
         const [r, e] = await Promise.all([rpiTable(db, { gender, division: 'd1', limit: 25 }), collegeElo(db, { gender, division: 'd1', limit: 25 })]);
-        out.push({ gender, rpi: r.rows, elo: e.rows });
-      }
-      return out;
+        return { gender, rpi: r.rows as any[], elo: e.rows as any[] };
+      })), { stale: LEADERS_STALE_MS });
     },
     /** Referees (migration 187): the busiest this season, and one referee's page. */
     async proReferees() {
       const base = { league: null, season: null, current: true, q: null, min: 5, sort: 'matches', limit: 100, offset: 0 };
-      return { m: await proRefereeList(db, { ...base, gender: 'm' }), w: await proRefereeList(db, { ...base, gender: 'w', limit: 40 }) };
+      const [m, w] = await Promise.all([proRefereeList(db, { ...base, gender: 'm' }), proRefereeList(db, { ...base, gender: 'w', limit: 40 })]);
+      return { m, w };
     },
     proReferee: (slug: string) => proReferee(db, slug),
     async collegeReferees(season: number) {
       const base = { season, division: null, q: null, min: 5, sort: 'games', limit: 100, offset: 0 };
-      return { season, m: await collegeRefereeList(db, { ...base, gender: 'm' }), w: await collegeRefereeList(db, { ...base, gender: 'w' }) };
+      const [m, w] = await Promise.all([collegeRefereeList(db, { ...base, gender: 'm' }), collegeRefereeList(db, { ...base, gender: 'w' })]);
+      return { season, m, w };
     },
     collegeReferee: (slug: string) => collegeReferee(db, slug),
     /** The last finished week's Team of the Week, Division I men's and women's. */
