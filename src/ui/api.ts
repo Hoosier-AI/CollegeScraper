@@ -2,6 +2,7 @@
 // cancelling runs and the crawl-health pages need the trigger secret. Queries run with the service role.
 // Every read except the admin viewer's leaves out players under a takedown request (src/api/redact.ts). Plaibook reads
 // these same routes through /v1/site (src/api/siteMirror.ts), which skips the per-visitor limit.
+import { LEADERS_STALE_MS } from './leadersWarm.js';
 import { coachOnSide, refereeOnSide, sideOf } from './side.js';
 import { routedPath } from '../http/routePath.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -80,8 +81,8 @@ export function registerUiApi(app: FastifyInstance, opts: UiApiOptions | ((h: st
   // a slightly older answer is served while one refresh runs, and visitors arriving together share one load). The
   // admin viewer reads fresh. Pages for one team or player are left to the browser cache (a long tail would push
   // the shared entries out).
-  const shared = <T>(req: FastifyRequest, name: string, args: unknown, fresh: number, load: () => Promise<T>): Promise<T> =>
-    authorized(req.headers.authorization) ? load() : memo(memoKey(`college:${name}`, args), load, { fresh, stale: fresh * 4 });
+  const shared = <T>(req: FastifyRequest, name: string, args: unknown, fresh: number, load: () => Promise<T>, stale = fresh * 4): Promise<T> =>
+    authorized(req.headers.authorization) ? load() : memo(memoKey(`college:${name}`, args), load, { fresh, stale });
   // What the page needs to show ads and sponsors: the ad ids only while ads are on, and the sponsors running today.
   const money = async () => {
     const db = getDb();
@@ -356,7 +357,7 @@ export function registerUiApi(app: FastifyInstance, opts: UiApiOptions | ((h: st
     const s = season(req.query.season); if (!s) return reply.code(400).send({ error: 'season required' });
     if (badConference(req.query.conference)) return reply.code(400).send({ error: 'conference must be a uuid' });
     cache(reply, 300);
-    const page = await shared(req, 'leaders', req.query, 300_000, () => q.leaders(getDb(), { season: s, gender: str(req.query.gender), division: str(req.query.division), conference: str(req.query.conference), kind: str(req.query.kind), stat: str(req.query.stat), min_minutes: req.query.min_minutes, limit: req.query.limit, offset: req.query.offset, q: str(req.query.q), members: req.query.members !== 'all', position: str(req.query.position), class_year: req.query.class_year }));
+    const page = await shared(req, 'leaders', req.query, 300_000, () => q.leaders(getDb(), { season: s, gender: str(req.query.gender), division: str(req.query.division), conference: str(req.query.conference), kind: str(req.query.kind), stat: str(req.query.stat), min_minutes: req.query.min_minutes, limit: req.query.limit, offset: req.query.offset, q: str(req.query.q), members: req.query.members !== 'all', position: str(req.query.position), class_year: req.query.class_year }), LEADERS_STALE_MS);
     return { stats: req.query.kind === 'team' ? q.TEAM_STATS : q.PLAYER_STATS, ...page };
   });
   app.get<{ Querystring: Record<string, string> }>('/api/matches', async (req, reply) => {

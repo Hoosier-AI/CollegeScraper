@@ -18,6 +18,7 @@ import { startWorkers } from './workerLanes.js';
 import { superviseWorker, workerBuilt, type WorkerSupervisor } from './workerProcess.js';
 import { flushRequests, startRequestFlush } from './ops/sourceRequests.js';
 import { registerUiApi } from './ui/api.js';
+import { WARM_EVERY_MS, warmLeaders } from './ui/leadersWarm.js';
 import { registerPublicApi } from './api/v1.js';
 import { collectSiteRoutes, registerSiteMirror } from './api/siteMirror.js';
 import { anonPrincipal, makeAuthenticator, parseApiKeys, RateLimiter } from './api/auth.js';
@@ -346,5 +347,14 @@ app.listen({ port, host: '0.0.0.0' }).then(() => {
     const warm = (path: string) => app.inject({ method: 'GET', url: path, headers: { authorization: `Bearer ${cfg.COLLEGE_TRIGGER_SECRET ?? ''}` } }).catch(() => {});
     void (async () => { for (const path of ['/api/console/pro', '/api/console/pro?parts=summary', '/api/console/pro/leagues?scope=us&seasons=current', '/api/console/insights?days=30']) await warm(path); })();
   }, 60_000).unref();
+  // The college leader lists, ready before anyone opens them (src/ui/leadersWarm.ts).
+  const warmLists = async () => {
+    try {
+      const { currentSeason } = (await app.inject({ method: 'GET', url: '/api/meta' })).json() as { currentSeason?: number };
+      if (currentSeason) await warmLeaders((url) => app.inject({ method: 'GET', url, headers: { accept: url.startsWith('/api/') ? 'application/json' : 'text/html' } }), currentSeason, controller.signal);
+    } catch (err) { log.warn({ err: String(err) }, 'leader lists not warmed'); }
+  };
+  setTimeout(() => void warmLists(), 20_000).unref();
+  setInterval(() => void warmLists(), WARM_EVERY_MS).unref();
   controller.signal.addEventListener('abort', () => { void flushRequests(getDb()); void analytics.flush(); void usage.flush(); });
 }).catch((err) => { log.error({ err: String(err) }, 'listen failed'); process.exit(1); });

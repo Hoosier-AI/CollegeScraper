@@ -308,8 +308,9 @@ export const PLAYER_MIN_SAMPLE: Record<string, { col: string; n: number; label: 
 export interface LeadersFilter { season: number; gender?: string; division?: string; conference?: string; kind?: string; stat?: string; min_minutes?: unknown; limit?: unknown; offset?: unknown; q?: string; members?: boolean;
   /** Players only: GK, D, M or F; class year 1 (freshman) to 5 (graduate and fifth year). */ position?: string; class_year?: unknown }
 
-/** One page of a leaderboard plus the total so callers can page through every player or team. */
-export async function leaders(db: Db, o: LeadersFilter) {
+/** One page of a leaderboard plus the total so callers can page through every player or team. `rowsOnly` skips the
+ *  total and the submitted photos, for the server-rendered page, which shows neither (its total is the page's rows). */
+export async function leaders(db: Db, o: LeadersFilter, rowsOnly = false) {
   const team = o.kind === 'team';
   const allow = team ? TEAM_STATS : PLAYER_STATS;
   const stat = allow.includes(o.stat ?? '') ? o.stat! : (team ? 'w' : 'goals');
@@ -342,7 +343,7 @@ export async function leaders(db: Db, o: LeadersFilter) {
   // has no res_apps; asking for it made every team PPG leaderboard a 500).
   const sample = team ? (stat === 'ppg' ? 'gp' : null) : stat === 'ppg' ? 'res_apps' : stat === 'pps' ? 'pps_starts' : null;
   const ordered = (q: any) => (sample ? q.order(sample, { ascending: false }) : q).order(tiebreak, { ascending: true });
-  const { data, error, count } = await ordered(filtered(db.from(view).select('*', { count: 'exact' })).order(stat, { ascending: ASC.has(stat) })).range(offset, offset + limit - 1);
+  const { data, error, count } = await ordered(filtered(db.from(view).select('*', rowsOnly ? {} : { count: 'exact' })).order(stat, { ascending: ASC.has(stat) })).range(offset, offset + limit - 1);
   if (error) {
     // An offset past the end is an empty page, not an error (PostgREST answers 416).
     if (/range not satisfiable/i.test(error.message)) {
@@ -352,7 +353,7 @@ export async function leaders(db: Db, o: LeadersFilter) {
     }
     throw new Error(`leaders: ${error.message}`);
   }
-  return { stat, rows: team ? data ?? [] : await withSubmittedPhotos(db, data ?? []), total: count ?? (data?.length ?? 0), limit, offset, min_sample: team ? null : PLAYER_MIN_SAMPLE[stat]?.label ?? null };
+  return { stat, rows: team || rowsOnly ? data ?? [] : await withSubmittedPhotos(db, data ?? []), total: count ?? (data?.length ?? 0), limit, offset, min_sample: team ? null : PLAYER_MIN_SAMPLE[stat]?.label ?? null };
 }
 
 /** Each leader row with the photo the player sent in and a founder approved (migration 206), for Plaibook's posts. */

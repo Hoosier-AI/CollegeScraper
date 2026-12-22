@@ -8,6 +8,8 @@ import { selectAll, selectIn } from '../db/client.js';
 import type { SitemapEntry } from './types.js';
 import * as q from '../ui/queries.js';
 import * as pro from '../pro/queries.js';
+import { memo, memoKey } from '../pro/memo.js';
+import { LEADERS_STALE_MS } from '../ui/leadersWarm.js';
 import { collegeElo, proElo } from '../ui/elo.js';
 import { rpiTable } from '../ui/rpi.js';
 import { abs, breadcrumbs, NOINDEX, ogImage, SUFFIX, type HeadContext, type HeadMeta } from './head.js';
@@ -44,17 +46,20 @@ export function makeExtraSeo(db: Db) {
       return { season, conferences: cs };
     },
     /** /leaders: goals, assists and points for men and women, or the list the query asks for (leadersQuery). */
-    async leaders(season: number, query: LeadersQuery = DEFAULT_LEADERS) {
-      const lists: { gender: 'm' | 'w'; stat: string; rows: any[]; min_sample: string | null }[] = [];
-      const genders = query.gender ? [query.gender] : (['m', 'w'] as const);
-      const stats = query.stat ? [query.stat] : query.kind === 'team' ? ['w'] : ['goals', 'assists', 'points'];
-      const limit = genders.length * stats.length === 1 ? 50 : 25;
-      for (const gender of genders) for (const stat of stats) {
-        const r = await q.leaders(db, { season, gender, stat, kind: query.kind, division: query.division ?? undefined, limit });
-        lists.push({ gender, stat: r.stat, rows: r.rows, min_sample: (r as { min_sample?: string | null }).min_sample ?? null });
-      }
-      const sl = query.kind === 'team' ? new Map<string, string>() : await slugs(db, lists.flatMap((l) => l.rows.map((r) => r.player_id)));
-      return { season, query, lists, slugs: sl };
+    /** Each list sorts every player of the season (about a second), so they are read together and kept: an answer up to
+     *  LEADERS_STALE_MS old is served at once while a new one loads (2026-12-22: read one by one, the page took 7 s). */
+    leaders(season: number, query: LeadersQuery = DEFAULT_LEADERS) {
+      return memo(memoKey('seo:leaders', [season, leadersQueryString(query)]), async () => {
+        const genders = query.gender ? [query.gender] : (['m', 'w'] as const);
+        const stats = query.stat ? [query.stat] : query.kind === 'team' ? ['w'] : ['goals', 'assists', 'points'];
+        const limit = genders.length * stats.length === 1 ? 50 : 25;
+        const lists = await Promise.all(genders.flatMap((gender) => stats.map(async (stat) => {
+          const r = await q.leaders(db, { season, gender, stat, kind: query.kind, division: query.division ?? undefined, limit }, true);
+          return { gender, stat: r.stat, rows: r.rows as any[], min_sample: (r as { min_sample?: string | null }).min_sample ?? null };
+        })));
+        const sl = query.kind === 'team' ? new Map<string, string>() : await slugs(db, lists.flatMap((l) => l.rows.map((r) => r.player_id)));
+        return { season, query, lists, slugs: sl };
+      }, { stale: LEADERS_STALE_MS });
     },
     async players(season: number) {
       const lists: { gender: 'm' | 'w'; rows: any[] }[] = [];
