@@ -73,6 +73,9 @@ registerJob('nightly', async (ctx) => {
   await r.once('sync-site', { season, only_recent_days: 2, stages: ['roster', 'schedule', 'stats', 'boxscores'], concurrency: 6, skip_synced_since: r.since });
   await r.once('resolve-orphans', { season });
   await r.once('reconcile-games', { season });
+  // Past games still "scheduled" with no result from any source 10 days on: settled from evidence or auto-closed, so
+  // the pile of stale fixtures (542 by 2026-12-21) does not grow back.
+  await r.once('close-stale-games', { season, apply: true, min_days: 10 });
   await r.once('compute-aggregates', { season, transfers: true });
   await r.once('compute-standings', { season });
   await r.once('refresh-rankings', { season, categories: false });

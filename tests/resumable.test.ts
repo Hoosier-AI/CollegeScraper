@@ -17,7 +17,7 @@ function fakeDb() {
   return { db: db as unknown as JobContext['db'], kv };
 }
 
-const STEPS = ['sweep-scoreboard', 'fetch-games-ncaa', 'sync-site', 'resolve-orphans', 'reconcile-games', 'compute-aggregates', 'compute-standings', 'refresh-rankings', 'quality', 'ops-retention'];
+const STEPS = ['sweep-scoreboard', 'fetch-games-ncaa', 'sync-site', 'resolve-orphans', 'reconcile-games', 'close-stale-games', 'compute-aggregates', 'compute-standings', 'refresh-rankings', 'quality', 'ops-retention'];
 
 describe('nightly resumes after a deploy', () => {
   it('skips the steps it finished and passes the site pass its start time', async () => {

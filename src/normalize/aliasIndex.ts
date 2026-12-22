@@ -182,10 +182,14 @@ export function resolveName(index: AliasIndex, scope: ResolverScope, rawName: st
   // "Hofstra Res-Co Night", "UIC Free admission for alumni…"): try the longest word prefix that names a team.
   // A shortened name that is a prefix subsequence of exactly one program in the same division ("Missouri Southern"
   // for Missouri Southern St.). Never the other way round, so "Miami Dade" cannot become "Miami".
+  // A full institution name must fit as consecutive words ("Maritime College" in "SUNY Maritime College"), not with a
+  // word skipped: "Florida College" (a non-member) is a prefix subsequence of "Florida Southern College", and Saint
+  // Leo's 10-0 win over it was stored against Florida (2026-10-24).
   if (scope.ownDivision) {
     const rt = memberTokens(name);
+    const full = rt.some((t) => t === 'college' || t === 'university' || t === 'institute');
     if (rt.length) {
-      const hits = (programTokens.get(scope.gender) ?? []).filter((p) => scope.divisionOf.get(p.id) === scope.ownDivision && p.names.some((nt) => prefixSubsequence(rt, nt)));
+      const hits = (programTokens.get(scope.gender) ?? []).filter((p) => scope.divisionOf.get(p.id) === scope.ownDivision && p.names.some((nt) => (full ? prefixRun(rt, nt) : prefixSubsequence(rt, nt))));
       const ids = [...new Set(hits.map((h) => h.id))];
       if (ids.length === 1) return ids[0]!;
     }
@@ -254,6 +258,12 @@ export function prefixSubsequence(short: string[], long: string[]): boolean {
     j++;
   }
   return true;
+}
+
+/** Every token of `short` is a prefix of consecutive tokens of `long` ("maritime college" ⊑ "suny maritime college"). */
+export function prefixRun(short: string[], long: string[]): boolean {
+  for (let i = 0; i + short.length <= long.length; i++) if (short.every((t, j) => long[i + j]!.startsWith(t))) return true;
+  return false;
 }
 
 export interface MemberNames { id: string; names: (string | null | undefined)[] }

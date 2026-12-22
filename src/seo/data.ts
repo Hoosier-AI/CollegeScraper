@@ -65,7 +65,7 @@ export class DbSeoData implements SeoData {
       one<any>(db.from('college_standings').select('rank,pod,conf_pts').eq('program_id', p.id).eq('season', s).maybeSingle(), 'standing'),
       db.from('college_rankings').select('rank,label,week_of').eq('program_id', p.id).eq('season', s).eq('poll', 'usc').order('week_of', { ascending: false }).limit(10),
       selectAll<any>(db, 'college_player_seasons', 'id,jersey,position,class_raw,class_year,is_redshirt,college_players!inner(display_name,slug,suppress)', (q) => q.eq('program_id', p.id).eq('season', s).eq('college_players.suppress', false)),
-      selectAll<any>(db, 'college_games', 'id,slug,game_date,status,home_program_id,away_program_id,home_name,away_name,home_score,away_score,neutral_site,overtime', (q) => q.eq('season', s).or(`home_program_id.eq.${p.id},away_program_id.eq.${p.id}`).order('game_date')),
+      selectAll<any>(db, 'college_games', 'id,slug,game_date,status,home_program_id,away_program_id,home_name,away_name,home_score,away_score,neutral_site,overtime', (q) => q.eq('season', s).or(`home_program_id.eq.${p.id},away_program_id.eq.${p.id}`).is('closed_reason', null).order('game_date')),
     ]);
     const stats = new Map((await selectIn<any>(db, 'college_player_season_stats', 'player_season_id,gp,gs,minutes,goals,assists,points,saves,ga,shutouts', 'player_season_id', rosterRows.map((r) => r.id))).map((x) => [x.player_season_id, x]));
     const oppIds = games.flatMap((g) => [g.home_program_id, g.away_program_id]).filter((x) => x && x !== p.id);
@@ -141,7 +141,7 @@ export class DbSeoData implements SeoData {
   // ---------- match ----------
   async match(slug: string): Promise<MatchPage | null> {
     const db = this.db;
-    const g = await one<any>(db.from('college_games').select('id,slug,season,game_date,start_epoch,gender,division,status,home_program_id,away_program_id,home_name,away_name,home_score,away_score,overtime,shootout,neutral_site,conference_game,postseason,tournament,venue_name,venue_city,attendance,source_of_truth,updated_at').eq('slug', slug).maybeSingle(), 'game');
+    const g = await one<any>(db.from('college_games').select('id,slug,season,game_date,start_epoch,gender,division,status,home_program_id,away_program_id,home_name,away_name,home_score,away_score,overtime,shootout,neutral_site,conference_game,postseason,tournament,venue_name,venue_city,attendance,source_of_truth,updated_at').eq('slug', slug).is('closed_reason', null).maybeSingle(), 'game');
     if (!g) return null;
     const sideIds = [g.home_program_id, g.away_program_id].filter(Boolean) as string[];
     const [programs, confs, team, lines, events] = await Promise.all([

@@ -45,7 +45,7 @@ export async function fetchGamesNcaa(ctx: JobContext): Promise<void> {
   }
   // Only games that should have a final box score: past dates, not already fetched (unless refetch), attempts < 3 for non-final.
   // Games the live job is following are its business until they end (it enqueues this job with contest_ids then).
-  games = games.filter((g) => g.game_date <= today && (ctx.params.refetch || !g.ncaa_fetched_at) && (g.status !== 'postponed' && g.status !== 'cancelled') && (ctx.params.contest_ids || g.status !== 'live'));
+  games = games.filter((g) => g.game_date <= today && (ctx.params.refetch || !g.ncaa_fetched_at) && (ctx.params.contest_ids ? g.status !== 'cancelled' : g.status !== 'postponed' && g.status !== 'cancelled') && (ctx.params.contest_ids || g.status !== 'live'));
   // A game that cannot be over yet (kickoff plus 100 minutes still ahead) has no final box score to read: on a Saturday
   // every hourly asked NCAA.com about ~600 of the day's games before they started. A kickoff at local midnight is the
   // "time TBA" placeholder, so those are still asked.

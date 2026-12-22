@@ -9,6 +9,7 @@ import './mergeTwins.js';
 import './syncSite.js';
 import './classifyPostseason.js';
 import './reconcileGames.js';
+import './staleGames.js';
 import './computeAggregates.js';
 import './refreshRankings.js';
 import './verifyMembership.js';

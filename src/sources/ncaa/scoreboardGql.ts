@@ -37,7 +37,9 @@ export function parseGqlScoreboard(doc: unknown, gender: Gender, division: Divis
     const sd = c.startDate?.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     const date = sd ? `${sd[3]}-${sd[1]}-${sd[2]}` : epoch ? new Date(epoch * 1000 - 4 * 3600_000).toISOString().slice(0, 10) : null;
     if (!date) continue;
-    const state = c.gameState === 'F' ? 'final' : c.gameState === 'I' ? 'live' : c.gameState === 'P' ? 'pre' : (c.gameState ?? 'pre');
+    // "O" is NCAA.com's postponed (its game page says "postponed"); read as scheduled before 2026-12-21, so 56 games
+    // NCAA.com had called off stayed "scheduled" with us.
+    const state = c.gameState === 'F' ? 'final' : c.gameState === 'I' ? 'live' : c.gameState === 'P' ? 'pre' : c.gameState === 'O' ? 'postponed' : (c.gameState ?? 'pre');
     const team = (t: GqlContestTeam) => ({
       seo: t.seoname ?? null, short: t.nameShort ?? null, full: null, char6: t.name6Char ?? null,
       score: t.score == null ? null : Number(t.score), winner: !!t.isWinner, record: null,
