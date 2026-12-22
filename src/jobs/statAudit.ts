@@ -2,7 +2,7 @@ import { typicalDates } from '../college/calendar.js';
 import { isUsScene } from '../sources/apiFootball/leagues.js';
 import { isMinor } from '../pro/minor.js';
 import { hotlinkable } from '../normalize/headshots.js';
-import { loadTeamLooks } from './pro/photoLooks.js';
+import { hasLookPhoto, loadTeamLooks } from './pro/photoLooks.js';
 // stat-audit: how well our numbers agree with independent references, every day, kept in stat_audit_runs (the console
 // Quality tab shows the latest and the trend; the hub is told when a rate drops below its target).
 //   College players: each NCAA.com individual leaderboard (goals, assists, points, saves, shutouts, game-winning goals,
@@ -158,11 +158,13 @@ async function photoChecks(db: Db, season: number): Promise<AuditRow[]> {
     // photo:pro-good (400 px or more, target 60%) was dropped on 2026-12-19 (Evan: "matching matters more"): the
     // provider's 150 px headshots are the look of every team without a club page.
     // One look per team (Evan, 2026-12-19): of the players with a photo, the share showing their home team's look
-    // (club page photos, else the provider's headshots; src/photos/teamLook.ts). The rest are fallbacks.
+    // (club page photos, else the provider's headshots; src/photos/teamLook.ts). Only players that source has a photo
+    // of count (Evan, 2026-12-22): someone missing from the club's roster page has no matching photo to show, so a
+    // miss here means a photo we hold is not the one on the site.
     const looks = await loadTeamLooks(db);
-    const shown = real.map((p) => { const team = looks.home.get(p.id); return { p, look: team != null ? looks.look.get(team) ?? null : null }; }).filter((x) => x.look);
+    const shown = real.map((p) => { const team = looks.home.get(p.id); return { p, look: team != null ? looks.look.get(team) ?? null : null }; }).filter((x) => hasLookPhoto(looks.players.get(x.p.id), x.look));
     const off = shown.filter((x) => (x.p.photo_source ?? 'provider') !== x.look);
-    if (shown.length) out.push({ area: 'pro', check_key: 'photo:pro-team-match', label: `Headshots: US pro-league players whose photo matches their team's look (${PHOTO_SKIP_NOTE})`, target: 0.9, compared: shown.length, agree: shown.length - off.length,
+    if (shown.length) out.push({ area: 'pro', check_key: 'photo:pro-team-match', label: `Headshots: US pro-league players shown in their team's look, of those with such a photo (${PHOTO_SKIP_NOTE})`, target: 0.9, compared: shown.length, agree: shown.length - off.length,
       rate: Math.round(((shown.length - off.length) / shown.length) * 1000) / 1000, worst: off.slice(0, 20).map((x) => ({ who: `${x.p.display_name} (${x.p.photo_source ?? 'provider'} on a ${x.look} team)`, ours: 0, theirs: 1 })) });
   }
   return out;

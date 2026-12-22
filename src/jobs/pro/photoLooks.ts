@@ -3,7 +3,7 @@
 import { selectAll, selectIn, type Db } from '../../db/client.js';
 import { isUsScene } from '../../sources/apiFootball/leagues.js';
 import { isMinor } from '../../pro/minor.js';
-import { homeTeam, teamLook, type PhotoCandidates, type PhotoSource } from '../../photos/teamLook.js';
+import { homeTeam, photoOf, teamLook, type PhotoCandidates, type PhotoSource } from '../../photos/teamLook.js';
 import { MLS_SITES } from '../../sources/clubs/mls.js';
 import { NWSL_SITES } from '../../sources/clubs/nwsl.js';
 import { NAMED_SITES, SE_API_SITES, USL_SITES } from '../../sources/clubs/usl.js';
@@ -29,6 +29,9 @@ export const candidatesOf = (p: LookPlayer): PhotoCandidates => ({
   club: p.photo_club, clubPx: p.photo_club_px, commons: p.photo_commons, commonsPx: p.photo_commons_px,
   provider: p.photo_provider ?? (p.photo_source == null || p.photo_source === 'provider' ? p.photo : null), providerPx: p.photo_provider_px,
 });
+
+/** Whether the team's look has a photo of this player (else they show another source's, or initials). */
+export const hasLookPhoto = (p: LookPlayer | undefined, look: PhotoSource | null): boolean => !!p && !!look && !!photoOf(candidatesOf(p), look);
 
 export interface TeamLooks {
   players: Map<number, LookPlayer>;
