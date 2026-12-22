@@ -172,9 +172,9 @@ export async function closeStaleGames(ctx: JobContext): Promise<void> {
           if (v.outcome === 'off') { off = true; continue; }
           // A result whose opponent name still resolves to the wrong school: the program already has that very result
           // that day against another team (the real game), so this row is the mis-resolved twin, not a game to score.
+          if (v.outcome === 'played_site' && v.entry?.result && sameResultElsewhere(g, pid, v.entry, all)) { settle(g, 'replaced', `school schedule (${byId.get(pid)?.school_seo}): result already on another game`); break; }
           // A result is written only through an exact name match: a loose one can be another school ("Florida College").
           if (v.outcome === 'played_site' && (v.entry as { exactId?: string | null }).exactId !== opp) { ctx.inc('played_loose_match_skipped'); continue; }
-          if (v.outcome === 'played_site' && v.entry?.result && sameResultElsewhere(g, pid, v.entry, all)) { settle(g, 'replaced', `school schedule (${byId.get(pid)?.school_seo}): result already on another game`); break; }
           settle(g, v.outcome, `school schedule (${byId.get(pid)?.school_seo})`, { program: pid, entry: v.entry });
           break;
         }
