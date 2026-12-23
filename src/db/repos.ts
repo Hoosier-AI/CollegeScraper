@@ -646,6 +646,50 @@ export async function relinkGamePlayers(db: Db, gameId: string, season: number):
   return { relinked, created, removed };
 }
 
+export interface UnlinkedResult { lines: number; relinked: number; noMatch: number; clash: number; programs: string[] }
+
+/**
+ * Player lines of the game's truth source with no roster identity, matched again by name and jersey against the
+ * program's roster. A line loses its identity when the roster row it pointed at is deleted (the foreign key sets it
+ * to null), and nothing re-reads a final game, so 77 players of 2026 had minutes and goals that belonged to nobody
+ * (2026-12-23). A line is left alone when nobody matches (bench players who left the team: pruneRoster), or when the
+ * match already has another line in that game.
+ */
+export async function relinkUnlinkedLines(db: Db, season: number, opts: { dryRun?: boolean } = {}): Promise<UnlinkedResult> {
+  const cols = 'game_id,program_id,source,source_key,player_season_id,first_name,last_name,jersey,position';
+  // By the index on player_season_id: a few thousand rows over all seasons, not a walk through every game.
+  const nulls = await selectAll<any>(db, 'college_game_player_stats', cols, (q) => q.is('player_season_id', null));
+  const ids = [...new Set(nulls.map((l) => l.game_id as string))];
+  const truth = new Map<string, string | null>();
+  for (let i = 0; i < ids.length; i += 100) {
+    for (const g of await selectAll<{ id: string; source_of_truth: string | null }>(db, 'college_games', 'id,source_of_truth', (q) => q.in('id', ids.slice(i, i + 100)).eq('season', season).eq('status', 'final'))) truth.set(g.id, g.source_of_truth);
+  }
+  const open = nulls.filter((l) => l.source === truth.get(l.game_id) && (l.first_name || l.last_name));
+  const out: UnlinkedResult = { lines: open.length, relinked: 0, noMatch: 0, clash: 0, programs: [] };
+  const taken = new Set<string>(); // game|source|identity already on a line
+  const affected = [...new Set(open.map((l) => l.game_id as string))];
+  for (let i = 0; i < affected.length; i += 100) {
+    for (const l of await selectAll<any>(db, 'college_game_player_stats', cols, (q) => q.in('game_id', affected.slice(i, i + 100)).not('player_season_id', 'is', null))) taken.add(`${l.game_id}|${l.source}|${l.player_season_id}`);
+  }
+  const rosters = new Map<string, StatLineCandidate[]>();
+  const touched = new Set<string>();
+  for (const l of open) {
+    if (!rosters.has(l.program_id)) rosters.set(l.program_id, await statLineCandidates(db, l.program_id, season));
+    const m = matchStatLine({ ...emptyLine(l.source_key, l.first_name ?? '', l.last_name ?? ''), jersey: l.jersey, position: l.position }, rosters.get(l.program_id)!);
+    if (!m) { out.noMatch += 1; continue; }
+    const key = `${l.game_id}|${l.source}|${m.playerSeasonId}`;
+    if (taken.has(key)) { out.clash += 1; continue; }
+    if (!opts.dryRun) {
+      const { error } = await db.from('college_game_player_stats').update({ player_season_id: m.playerSeasonId })
+        .eq('game_id', l.game_id).eq('program_id', l.program_id).eq('source', l.source).eq('source_key', l.source_key).is('player_season_id', null);
+      if (error) throw new Error(`relink unlinked line ${l.source_key}: ${error.message}`);
+    }
+    taken.add(key); touched.add(l.program_id); out.relinked += 1;
+  }
+  out.programs = [...touched];
+  return out;
+}
+
 /**
  * After a roster sync: box-score-only identities created earlier for this program-season (e.g. from an
  * NCAA.com game fetched before the roster existed, or NCAA-style full legal names) are re-matched against

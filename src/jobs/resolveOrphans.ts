@@ -3,7 +3,7 @@
 // exists (their site box-score rows move over), otherwise the missing side is filled in. Scheduled placeholder
 // rows ("TBD", "Semifinals") are deleted.  params: { season? }
 import { registerJob, type JobContext } from './runner.js';
-import { listPrograms, listSchools, listProgramSeasons, listGames, updateGame, upsertSchools, upsertProgram, upsertProgramSeasons, refreshAggregates, type GameRow } from '../db/repos.js';
+import { listPrograms, listSchools, listProgramSeasons, listGames, updateGame, upsertSchools, upsertProgram, upsertProgramSeasons, refreshAggregates, relinkUnlinkedLines, type GameRow } from '../db/repos.js';
 import { setMembership, setKnownConferences, buildAliasIndex, resolveName, isPlaceholderOpponent, isExhibitionName, isCleanOpponentName, opponentSeo, cleanOpponentName, resolveNameExact, realProgramFor } from '../normalize/aliasIndex.js';
 import { listConferences } from '../db/standingsRepo.js';
 import { findGame } from '../identity/gameMatch.js';
@@ -173,6 +173,9 @@ export async function resolveOrphans(ctx: JobContext): Promise<void> {
     // Their season totals now, not at the next full refresh (a handful of teams on a normal night).
     if (touched.size <= 25) for (const pid of touched) await refreshAggregates(db, season, pid).catch((err) => log.warn({ err: String(err) }, 'aggregates after merge failed'));
   }
+  // After the merges, so a line finds the identity that was kept. Season totals follow in the nightly's compute-aggregates.
+  const re = await relinkUnlinkedLines(db, season);
+  ctx.inc('unlinked_lines', re.lines); ctx.inc('unlinked_lines_relinked', re.relinked); ctx.inc('unlinked_lines_no_match', re.noMatch); ctx.inc('unlinked_lines_clash', re.clash);
   const blank = await db.rpc('college_remove_blank_players', { p_season: season });
   if (blank.error) log.warn({ err: blank.error.message }, 'nameless roster rows: removal failed');
   else ctx.inc('nameless_players_removed', Number(blank.data ?? 0));
