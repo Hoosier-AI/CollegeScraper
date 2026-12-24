@@ -10,6 +10,7 @@
 //
 // Only the roster is read: schedules and box scores for these programs come from NCAA.com and from the opponents'
 // sites, which already cover them.
+import { isDeputyTitle } from '../../../normalize/coachTitle.js';
 import type { BoxScore, Coach, Fetcher, Gender, PlayerBio, Roster, RosterPlayer, ScheduleEntry, SeasonStats, SiteAdapter, SiteContext } from '../../../model.js';
 import { decodeNuxtData } from '../sidearm/devalue.js';
 import { isNotFound, isPastSeason } from '../sidearm/common.js';
@@ -104,7 +105,7 @@ function toCoach(rec: Record<string, unknown>): Coach | null {
   const name = cleanName([str(rec.first_name), str(rec.last_name)].filter(Boolean).join(' '));
   if (!name) return null;
   const title = str(rec.position);
-  return { name, title, isHead: /head coach/i.test(title ?? ''), headshotUrl: photoUrl(rec.photo) ?? photoUrl(isObj(rec.staff_member) ? rec.staff_member.photo : null) };
+  return { name, title, isHead: /head coach/i.test(title ?? '') && !isDeputyTitle(title), headshotUrl: photoUrl(rec.photo) ?? photoUrl(isObj(rec.staff_member) ? rec.staff_member.photo : null) };
 }
 
 export function parseWmtRoster(html: string, sourceUrl: string): Roster {

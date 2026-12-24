@@ -1,4 +1,5 @@
 // Read helpers for the stats-viewer API. Service-role reads (internal tool).
+import { isHeadRow } from '../normalize/coachTitle.js';
 import { proPlayoffCalendars } from '../pro/playoffs.js';
 import { withLatestPollRecords, latestPollRecord } from '../college/pollRecord.js';
 import { publicHonor } from '../college/bioText.js';
@@ -100,7 +101,7 @@ export async function program(db: Db, id: string, season: number) {
   const latestWeek = uscRows.length && ps.data?.division ? (await db.from('college_rankings').select('week_of').eq('season', season).eq('poll', 'usc').eq('gender', p.gender).eq('division', ps.data.division).order('week_of', { ascending: false }).limit(1).maybeSingle()).data?.week_of ?? null : null;
   const usc = uscRows.map((r) => (r.week_of === latestWeek ? { ...r, record: latestPollRecord(r.record, tss.data) } : r));
   const categories = teamCategories(rankings);
-  return { program: p, season: ps.data, coaches, teamStats: tss.data, standing: standing.data, standingsChecks: checks, conferenceTable: confRows, rankings, usc: usc[0] ?? null, uscHistory: usc, categories, runs, seasons: seasonsAvail.map((s) => s.season) };
+  return { program: p, season: ps.data, coaches: coaches.map((c) => ({ ...c, is_head: isHeadRow(c) })), teamStats: tss.data, standing: standing.data, standingsChecks: checks, conferenceTable: confRows, rankings, usc: usc[0] ?? null, uscHistory: usc, categories, runs, seasons: seasonsAvail.map((s) => s.season) };
 }
 
 /** Roster details we keep but do not publish (privacy policy): weight, major, high school. */
@@ -261,7 +262,7 @@ export async function coach(db: Db, id: string) {
   const st = new Map(stats.map((s) => [`${s.program_id}|${s.season}`, s])); const sea = new Map(ps.map((s) => [`${s.program_id}|${s.season}`, s]));
   const seasons = rows.map((r) => {
     const s = st.get(`${r.program_id}|${r.season}`); const p = sea.get(`${r.program_id}|${r.season}`); const pr = r.college_programs;
-    return { season: r.season, title: r.title, is_head: !!r.is_head, program: pr ? { id: pr.id, name: pr.name, gender: pr.gender, seo: pr.school_seo, logo: pr.college_schools?.logo_svg_url ?? null } : null,
+    return { season: r.season, title: r.title, is_head: isHeadRow(r), program: pr ? { id: pr.id, name: pr.name, gender: pr.gender, seo: pr.school_seo, logo: pr.college_schools?.logo_svg_url ?? null } : null,
       division: p?.division ?? null, conference: p?.college_conferences?.short_name ?? p?.college_conferences?.name ?? null, record: s ? { w: s.w, l: s.l, t: s.t, conf_w: s.conf_w, conf_l: s.conf_l, conf_t: s.conf_t } : null };
   });
   const head = seasons.filter((s) => s.is_head && s.record);
