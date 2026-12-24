@@ -5,7 +5,7 @@ import type { Db } from '../../db/client.js';
 import { selectAll, selectRange } from '../../db/client.js';
 import * as Q from '../../pro/queries.js';
 import type { SitemapEntry } from '../types.js';
-import { proPaths } from './pages.js';
+import { isThinProLine, proPaths } from './pages.js';
 import { SITEMAP_LEAGUE_IDS, firstSitemapSeason } from './scope.js';
 
 export interface ProSeoData {
@@ -74,8 +74,10 @@ export class DbProSeoData implements ProSeoData {
 
   private scopedPlayers(): Promise<SitemapEntry[]> {
     return this.list('players', async () => {
-      const lines = await selectAll<{ player_id: number }>(this.db, 'pro_player_season_stats', 'player_id', (q) => q.in('league_id', SITEMAP_LEAGUE_IDS).gte('season', firstSitemapSeason(this.now())).gt('apps', 0));
-      const ids = [...new Set(lines.map((l) => l.player_id))];
+      const lines = await selectAll<{ player_id: number; apps: number | null; goals: number | null; assists: number | null }>(this.db, 'pro_player_season_stats', 'player_id,apps,goals,assists', (q) => q.in('league_id', SITEMAP_LEAGUE_IDS).gte('season', firstSitemapSeason(this.now())).gt('apps', 0));
+      const byPlayer = new Map<number, typeof lines>();
+      for (const l of lines) (byPlayer.get(l.player_id) ?? byPlayer.set(l.player_id, []).get(l.player_id)!).push(l);
+      const ids = [...byPlayer].filter(([, ls]) => !isThinProLine(ls)).map(([id]) => id);
       // Same rule as the page's robots tag: indexable (nightly) and not hand-marked noindex.
       const rows = await this.byIds('pro_players', ids, (q) => q.eq('indexable', true).eq('noindex', false));
       return rows.map((r) => ({ path: proPaths.player(r.slug!), lastmod: r.updated_at }));

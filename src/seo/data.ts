@@ -6,7 +6,7 @@ import { withLatestPollRecords } from '../college/pollRecord.js';
 import type { Db } from '../db/client.js';
 import { selectAll, selectRange } from '../db/client.js';
 import { firstLast, goalMinute, kickoffTbd } from '../ui/queries.js';
-import type { BoxLine, ConferencePage, ConferenceRef, EntityKind, Gender, HomePage, MatchEvent, MatchPage, PlayerPage, Poll, RankingsPage, SeoData, SitemapEntry, StandingRow, TeamLine, TeamPage, TeamRef, TeamsIndexPage } from './types.js';
+import type { BoxLine, ConferencePage, ConferenceRef, EntityKind, Gender, HomePage, MatchEvent, MatchPage, PlayerGame, PlayerPage, Poll, RankingsPage, SeoData, SitemapEntry, StandingRow, TeamLine, TeamPage, TeamRef, TeamsIndexPage } from './types.js';
 import { MIN_INDEX_GAMES } from './head.js';
 import { classLabel, conferencePath, displayName, playerPath, matchPath, teamPath } from './util.js';
 
@@ -36,6 +36,8 @@ const one = async <T>(p: PromiseLike<{ data: T | null; error: { message: string 
   if (error) throw new Error(`${what}: ${error.message}`);
   return data;
 };
+/** Games in a player page's match list. */
+const RECENT_GAMES = 10;
 const chunks = <T>(xs: T[], n = 100): T[][] => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
 
 async function selectIn<T>(db: Db, table: string, cols: string, column: string, ids: string[], apply?: (q: any) => any): Promise<T[]> {
@@ -129,8 +131,26 @@ export class DbSeoData implements SeoData {
           gp: num(x?.gp), gs: num(x?.gs), minutes: num(x?.minutes), goals: num(x?.goals), assists: num(x?.assists), points: num(x?.points), shots: num(x?.shots), sog: num(x?.sog),
           saves: num(x?.saves), ga: num(x?.ga), gaa: num(x?.gaa), save_pct: num(x?.save_pct), shutouts: num(x?.shutouts) };
       }),
-      honors: honorList, updated_at: p.updated_at ?? null,
+      honors: honorList, recent: await this.recentGames(seasons.find((s) => (num(st.get(s.id)?.gp) ?? 0) > 0)?.id ?? null), updated_at: p.updated_at ?? null,
     };
+  }
+
+  /** A player's last RECENT_GAMES finals of one season, from the source each game's box score is read from. */
+  private async recentGames(playerSeasonId: string | null): Promise<PlayerGame[]> {
+    if (!playerSeasonId) return [];
+    const lines = await selectAll<any>(this.db, 'college_game_player_stats', 'game_id,source,participated,minutes,goals,assists,saves,college_games!inner(slug,game_date,status,home_program_id,away_program_id,home_name,away_name,home_score,away_score,source_of_truth)', (q) => q.eq('player_season_id', playerSeasonId));
+    const played = lines
+      .filter((l) => l.participated !== false && l.college_games?.source_of_truth === l.source && l.college_games.status === 'final' && l.college_games.home_score != null && l.college_games.away_score != null)
+      .sort((x, y) => String(y.college_games.game_date).localeCompare(String(x.college_games.game_date)))
+      .slice(0, RECENT_GAMES);
+    // Games created from a school's site leave its own side unnamed: the program names both.
+    const programs = await selectIn<any>(this.db, 'college_programs', 'id,name', 'id', played.flatMap((l) => [l.college_games.home_program_id, l.college_games.away_program_id]).filter(Boolean));
+    const names = new Map(programs.map((x) => [x.id, x.name as string]));
+    return played.flatMap((l) => {
+      const g = l.college_games;
+      const home = names.get(g.home_program_id) ?? g.home_name, away = names.get(g.away_program_id) ?? g.away_name;
+      return home && away ? [{ slug: g.slug ?? null, date: g.game_date, home, away, home_score: Number(g.home_score), away_score: Number(g.away_score), minutes: num(l.minutes), goals: num(l.goals), assists: num(l.assists), saves: num(l.saves) }] : [];
+    });
   }
 
   async playerSlugById(id: string) {

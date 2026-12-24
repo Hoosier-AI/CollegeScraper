@@ -57,7 +57,14 @@ export interface PlayerPage {
   /** Newest first. */
   seasons: PlayerSeason[];
   honors: string[];
+  /** The latest season's most recent finals he played in, newest first (as the app's game log). */
+  recent?: PlayerGame[];
   updated_at: string | null;
+}
+
+export interface PlayerGame {
+  slug: string | null; date: string; home: string; away: string; home_score: number; away_score: number;
+  minutes: number | null; goals: number | null; assists: number | null; saves: number | null;
 }
 
 export interface MatchSide { name: string; team: TeamRef | null; score: number | null; conference: string | null }

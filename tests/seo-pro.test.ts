@@ -6,6 +6,7 @@ import { registerSeo } from '../src/seo/routes.js';
 import { stringTemplate } from '../src/seo/template.js';
 import { FixtureSeoData } from './helpers/seoFixtures.js';
 import type { ProSeoData } from '../src/seo/pro/data.js';
+import { isThinProLine } from '../src/seo/pro/pages.js';
 import type { ProMatchPage, ProPlayerPage } from '../src/seo/pro/pages.js';
 import type { ProMatchRow } from '../src/pro/queries.js';
 
@@ -158,5 +159,16 @@ describe('pro seo routes', () => {
     expect(core.body).toContain(`<loc>${BASE}/pro/leagues/usa-nwsl-women</loc>`);
     expect((await app.inject({ url: '/sitemaps/pro-matches-2026-1.xml' })).body).toContain('/pro/matches/2026-10-04-');
     expect((await app.inject({ url: '/sitemaps/pro-players-2.xml' })).statusCode).toBe(404);
+  });
+});
+
+describe('thin pro players', () => {
+  const line = (apps: number, goals = 0, assists = 0) => ({ apps, goals, assists });
+  it('follows the college rule: 3 appearances in all, or a goal or assist', () => {
+    expect(isThinProLine([])).toBe(true);
+    expect(isThinProLine([line(2)])).toBe(true);
+    expect(isThinProLine([line(2), line(1)])).toBe(false);
+    expect(isThinProLine([line(1, 1)])).toBe(false);
+    expect(isThinProLine([line(1, 0, 1)])).toBe(false);
   });
 });

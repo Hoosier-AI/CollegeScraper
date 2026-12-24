@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { conferenceHead, isThinPlayer, matchHead, notFoundHead, playerHead, renderHead, teamHead } from '../src/seo/head.js';
-import { matchBody, playerBody, teamBody, ctaHref } from '../src/seo/body.js';
+import { matchBody, playerBody, playerSummary, teamBody, ctaHref } from '../src/seo/body.js';
 import { injectPage, plainShell } from '../src/seo/template.js';
 import { classLabel, clip, parseSeason } from '../src/seo/util.js';
 import { conferenceFixture, CURRENT, matchFixture, playerFixture, teamFixture } from './helpers/seoFixtures.js';
@@ -197,5 +197,25 @@ describe('unplayed games', () => {
     live.status = 'live';
     expect(matchHead(live, ctx).robots).toBeNull();
     expect(matchHead(matchFixture(), ctx).robots).toBeNull();
+  });
+});
+
+describe('player page summary and recent matches', () => {
+  const s26 = playerFixture().seasons[0]!;
+  const s25 = { ...s26, season: 2025, gp: 9, gs: 2, minutes: 400, goals: 1, assists: 1 };
+  it('adds rates and career totals the season table does not show', () => {
+    expect(playerSummary(playerFixture({ seasons: [s26, s25] }))).toEqual([
+      'Career: 20 games over 2 seasons for Duke, with 7 goals and 4 assists.',
+      'In 2026: started 10 of 11 games, averaged 75 minutes a game, had a goal or assist every 91 minutes, put 47% of 30 shots on goal.',
+      '420 minutes more than the season before (1 goal and 1 assist in 2025).',
+    ]);
+  });
+  it('says nothing for a player who never appeared, and no scoring rates for a goalkeeper', () => {
+    expect(playerSummary(playerFixture({ seasons: [{ ...s26, gp: 0 }] }))).toEqual([]);
+    expect(playerSummary(playerFixture({ seasons: [{ ...s26, saves: 40 }] })).join(' ')).not.toMatch(/goal or assist|shots/);
+  });
+  it('lists recent matches with links, escaped', () => {
+    const html = playerBody(playerFixture({ recent: [{ slug: '2026-09-12-wake-forest-at-duke-men', date: '2026-09-12', home: 'Duke', away: 'A&M', home_score: 2, away_score: 1, minutes: 80, goals: 1, assists: 0, saves: null }] }));
+    expect(html).toContain('<a href="/matches/2026-09-12-wake-forest-at-duke-men">A&amp;M 1, Duke 2</a>; 80 minutes, 1 goal');
   });
 });
