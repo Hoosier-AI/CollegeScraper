@@ -2,6 +2,7 @@
 // rankings and coaches for Pro), server-rendered for search engines and no-JavaScript readers like the older ones:
 // a title, a canonical, breadcrumbs and an escaped summary with real names, numbers and links. Data from the same
 // queries the app uses.
+import { isHeadRow } from '../normalize/coachTitle.js';
 import { proPlayoffs } from '../pro/playoffs.js';
 import type { Db } from '../db/client.js';
 import { selectAll, selectIn } from '../db/client.js';
@@ -128,7 +129,7 @@ export function makeExtraSeo(db: Db) {
       const season = Math.max(...(await selectAll<any>(db, 'college_coach_seasons', 'season', (qq) => qq.order('season', { ascending: false }).limit(1))).map((r) => r.season), 0);
       const scopeTeams = [...new Set((await selectAll<any>(db, 'pro_league_teams', 'team_id', (qq) => qq.in('league_id', SITEMAP_LEAGUE_IDS).gte('season', firstSitemapSeason()).order('team_id'))).map((r) => r.team_id as number))];
       const [c, p] = await Promise.all([
-        selectAll<any>(db, 'college_coach_seasons', 'coach_id', (qq) => qq.gte('season', season - 1).eq('is_head', true).order('coach_id')),
+        selectAll<any>(db, 'college_coach_seasons', 'coach_id,title,is_head', (qq) => qq.gte('season', season - 1).eq('is_head', true).order('coach_id')).then((rows) => rows.filter(isHeadRow)),
         selectIn<any>(db, 'pro_coaches', 'id', 'team_id', scopeTeams, (qq) => qq.order('id')),
       ]);
       const proIds = [...new Set(p.map((r) => r.id as number))];
@@ -145,7 +146,7 @@ export function makeExtraSeo(db: Db) {
         selectAll<any>(db, 'pro_referees', 'slug', (qq) => qq.gte('matches', 10).in('main_league', SITEMAP_LEAGUE_IDS).order('slug')).catch(() => []),
         selectAll<any>(db, 'college_referees', 'slug', (qq) => qq.gte('games', 5).order('slug')).catch(() => []),
       ]);
-      const heads = await selectIn<any>(db, 'college_coach_seasons', 'coach_id,program_id,season', 'coach_id', [...new Set(c.map((r) => r.coach_id as string))], (qq) => qq.eq('is_head', true));
+      const heads = (await selectIn<any>(db, 'college_coach_seasons', 'coach_id,program_id,season,title,is_head', 'coach_id', [...new Set(c.map((r) => r.coach_id as string))], (qq) => qq.eq('is_head', true))).filter(isHeadRow);
       const stats = new Map((await selectIn<any>(db, 'college_team_season_stats', 'program_id,season,w,l,t', 'program_id', [...new Set(heads.map((h) => h.program_id as string))])).map((t) => [`${t.program_id}|${t.season}`, t]));
       const records = new Map<string, any[]>();
       for (const h of heads) records.set(h.coach_id, [...(records.get(h.coach_id) ?? []), stats.get(`${h.program_id}|${h.season}`)]);

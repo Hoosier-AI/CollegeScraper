@@ -1,6 +1,7 @@
 // SeoData over the Supabase database: small, purpose-built reads (lighter than the viewer's /api queries, which
 // carry admin fields and raw payloads). Suppressed players never reach a page model: rosters drop them, box
 // scores and events withhold their names, their profiles are 404. Needs migration 129 (slugs, noindex).
+import { isHeadRow } from '../normalize/coachTitle.js';
 import { publicHonor } from '../college/bioText.js';
 import { withLatestPollRecords } from '../college/pollRecord.js';
 import type { Db } from '../db/client.js';
@@ -78,7 +79,7 @@ export class DbSeoData implements SeoData {
       season: s, default_season: defaultSeason, seasons: seasonRows.map((r) => r.season), member: ps ? ps.ncaa_member !== false : false,
       division: ps?.division ?? null, conference: confRef(ps?.college_conferences),
       logo: p.college_schools?.logo_svg_url ?? null, athletics_url: p.college_schools?.athletics_url ?? null,
-      coaches: coaches.filter((c) => c.college_coaches?.name).map((c) => ({ name: c.college_coaches.name, title: c.title ?? null, is_head: !!c.is_head })).sort((a, b) => Number(b.is_head) - Number(a.is_head)),
+      coaches: coaches.filter((c) => c.college_coaches?.name).map((c) => ({ name: c.college_coaches.name, title: c.title ?? null, is_head: isHeadRow(c) })).sort((a, b) => Number(b.is_head) - Number(a.is_head)),
       record: tss ? { w: tss.w ?? 0, l: tss.l ?? 0, t: tss.t ?? 0, gf: num(tss.gf), ga: num(tss.ga), conf: ps?.conference_id ? { w: tss.conf_w ?? 0, l: tss.conf_l ?? 0, t: tss.conf_t ?? 0 } : null } : null,
       standing: standing ? { rank: num(standing.rank), pod: standing.pod ?? null, conf_pts: num(standing.conf_pts) } : null,
       poll: poll ? { rank: poll.rank, label: poll.label ?? null } : null,
