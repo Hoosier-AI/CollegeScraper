@@ -2,7 +2,7 @@
 // search engines and no-JavaScript readers get. Same rules as the college pages: unplayed and score-only matches,
 // players without an appearance and competitions without a match stay out of search (noindex,follow).
 import type * as Q from '../../pro/queries.js';
-import { abs, breadcrumbs, ld, NOINDEX, ogCard, ogImage, SUFFIX, type HeadContext, type HeadMeta } from '../head.js';
+import { abs, breadcrumbs, ld, MIN_INDEX_GAMES, NOINDEX, ogCard, ogImage, SUFFIX, type HeadContext, type HeadMeta } from '../head.js';
 import { a, n, table, tr, wrapBody } from '../body.js';
 import { clip, esc, longDate, SITE_NAME } from '../util.js';
 import { isIntlLeague, isIntlMatchSlug, isIntlTeam } from '../../pro/intlRegistry.js';
@@ -173,17 +173,22 @@ export function proTeamBody(p: ProTeamPage): string {
 }
 
 // ---------- players ----------
+type Line = { apps: number | null; goals: number | null; assists: number | null };
+/** Under MIN_INDEX_GAMES appearances and no goal or assist: the college rule (head.ts isThinPlayer), for the same
+ *  reason. The sitemap applies it to the leagues and seasons it lists (data.ts scopedPlayers). */
+export const isThinProLine = (lines: readonly Line[]): boolean =>
+  lines.reduce((t, x) => t + (x.apps ?? 0), 0) < MIN_INDEX_GAMES && !lines.some((x) => (x.goals ?? 0) > 0 || (x.assists ?? 0) > 0);
+
 export function proPlayerHead(p: ProPlayerPage, ctx: HeadContext): HeadMeta {
   const pl = p.player;
   const canonical = abs(ctx, proPaths.player(pl.slug));
   const latest = p.seasons[0];
   const line = latest ? `${latest.season}${latest.league ? ` ${latest.league.name}` : ''}: ${latest.goals} goals, ${latest.assists} assists in ${latest.apps} appearances` : '';
   const college = p.college[0];
-  const apps = p.seasons.reduce((s, x) => s + (x.apps ?? 0), 0);
   return {
     title: `${pl.name}${p.team ? ` (${p.team.name})` : ''}: Stats, Matches and Career${SUFFIX}`,
     description: clip(`${pl.name}${pl.position ? `, ${pl.position.toLowerCase()}` : ''}${p.team ? ` for ${p.team.name}` : ''}${pl.nationality ? `, ${pl.nationality}` : ''}.${line ? ` ${line}.` : ''}${college ? ` Played college soccer at ${college.college_name}.` : ''} Season-by-season stats and match ratings.`),
-    canonical, robots: pl.noindex || apps === 0 ? NOINDEX : null, ogType: 'profile', image: ogCard(ctx, proPaths.player(pl.slug)),
+    canonical, robots: pl.noindex || isThinProLine(p.seasons) ? NOINDEX : null, ogType: 'profile', image: ogCard(ctx, proPaths.player(pl.slug)),
     jsonLd: [
       ld('Person', { '@id': `${canonical}#person`, name: pl.name, url: canonical, birthDate: pl.birth_date ?? undefined, nationality: pl.nationality ?? undefined, height: pl.height_cm ? `${pl.height_cm} cm` : undefined,
         image: pl.photo && /^https:/.test(pl.photo) ? pl.photo : undefined, jobTitle: 'Professional soccer player',

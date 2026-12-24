@@ -75,6 +75,40 @@ export function teamBody(t: TeamPage, ctx: HeadContext): string {
 }
 
 // ---------- player ----------
+const count = (v: number, one: string, many = `${one}s`) => `${v} ${v === 1 ? one : many}`;
+/** Fewest minutes for a per-90 rate to mean something. */
+const MIN_RATE_MINUTES = 270;
+
+/** What the season table doesn't say: career totals over several seasons, the latest season's rates and the change on the one before. */
+export function playerSummary(p: PlayerPage): string[] {
+  const played = p.seasons.filter((s) => (s.gp ?? 0) > 0);
+  const latest = played[0];
+  if (!latest) return [];
+  const sum = (k: 'gp' | 'goals' | 'assists' | 'minutes' | 'saves' | 'shutouts') => played.reduce((t, s) => t + (s[k] ?? 0), 0);
+  const isGk = sum('saves') > 0;
+  const out: string[] = [];
+  const years = new Set(played.map((s) => s.season)).size;
+  if (years > 1) {
+    const teams = [...new Set(played.map((s) => s.team.name))];
+    out.push(`Career: ${count(sum('gp'), 'game')} over ${count(years, 'season')} for ${teams.reverse().join(' and ')}, with ${isGk ? `${count(sum('saves'), 'save')} and ${count(sum('shutouts'), 'shutout')}` : `${count(sum('goals'), 'goal')} and ${count(sum('assists'), 'assist')}`}.`);
+  }
+  const bits: string[] = [];
+  if (latest.gs != null && latest.gp) bits.push(`started ${latest.gs} of ${count(latest.gp, 'game')}`);
+  if (latest.minutes && latest.gp) bits.push(`averaged ${Math.round(latest.minutes / latest.gp)} minutes a game`);
+  if (!isGk && (latest.minutes ?? 0) >= MIN_RATE_MINUTES && (latest.goals ?? 0) + (latest.assists ?? 0) > 0) {
+    bits.push(`had a goal or assist every ${Math.round(latest.minutes! / ((latest.goals ?? 0) + (latest.assists ?? 0)))} minutes`);
+  }
+  if (!isGk && (latest.shots ?? 0) >= 5 && latest.sog != null) bits.push(`put ${Math.round((latest.sog / latest.shots!) * 100)}% of ${latest.shots} shots on goal`);
+  if (bits.length) out.push(`In ${latest.season}: ${bits.join(', ')}.`);
+  const before = played.find((s) => s.season === latest.season - 1);
+  if (before && !isGk && before.minutes != null && latest.minutes != null) {
+    const d = latest.minutes - before.minutes;
+    const was = `${count(before.goals ?? 0, 'goal')} and ${count(before.assists ?? 0, 'assist')} in ${before.season}`;
+    out.push(`${d === 0 ? 'The same minutes as' : `${count(Math.abs(d), 'minute')} ${d > 0 ? 'more' : 'fewer'} than`} the season before (${was}).`);
+  }
+  return out;
+}
+
 export function playerBody(p: PlayerPage): string {
   const latest = p.seasons[0] ?? null;
   const team = latest?.team ?? null;
@@ -88,9 +122,15 @@ export function playerBody(p: PlayerPage): string {
   const cols = ['Season', 'Team', 'GP', 'GS', 'Min', 'G', 'A', 'Pts', 'Sh', 'SOG', ...(isGk ? ['Saves', 'GA', 'GAA', 'Save %', 'SHO'] : [])];
   const rows = p.seasons.map((s) => tr([esc(s.season), a(teamPath(s.team), s.team.name), n(s.gp), n(s.gs), n(s.minutes), n(s.goals), n(s.assists), n(s.points), n(s.shots), n(s.sog), ...(isGk ? [n(s.saves), n(s.ga), n(s.gaa, 2), pct(s.save_pct), n(s.shutouts)] : [])]));
   const honors = p.honors.length ? `<h2>Honors</h2><ul>${p.honors.slice(0, 20).map((h) => `<li>${esc(h)}</li>`).join('')}</ul>` : '';
+  const summary = playerSummary(p).map((s) => `<p>${esc(s)}</p>`).join('');
+  const recent = p.recent?.length ? `<h2>Recent matches</h2><ul>${p.recent.map((g) => {
+    const score = `${g.away} ${g.away_score}, ${g.home} ${g.home_score}`;
+    const line = [g.minutes != null ? count(g.minutes, 'minute') : null, g.goals ? count(g.goals, 'goal') : null, g.assists ? count(g.assists, 'assist') : null, g.saves ? count(g.saves, 'save') : null].filter(Boolean).join(', ');
+    return `<li>${esc(longDate(g.date))}: ${g.slug ? a(matchPath(g.slug), score) : esc(score)}${line ? `; ${esc(line)}` : ''}</li>`;
+  }).join('')}</ul>` : '';
   const inner = `<h1>${esc(p.name)}</h1>
-${bio ? `<p>${bio}.</p>` : ''}${from ? `<p>${from}.</p>` : ''}
-<h2>Season stats</h2>${p.seasons.length ? table(`${p.name} season by season`, cols, rows) : '<p>No seasons recorded yet.</p>'}${honors}`;
+${bio ? `<p>${bio}.</p>` : ''}${from ? `<p>${from}.</p>` : ''}${summary}
+<h2>Season stats</h2>${p.seasons.length ? table(`${p.name} season by season`, cols, rows) : '<p>No seasons recorded yet.</p>'}${recent}${honors}`;
   const crumbs = [{ name: SITE_NAME, path: '/' }, { name: 'Teams', path: '/teams' }, ...(team ? [{ name: teamTitle(team), path: teamPath(team) }] : []), { name: p.name, path: playerPath(p.slug) }];
   return wrapBody('player', crumbs, inner);
 }
