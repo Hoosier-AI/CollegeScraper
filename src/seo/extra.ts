@@ -20,6 +20,7 @@ import { proPaths } from './pro/pages.js';
 import { firstSitemapSeason, SITEMAP_LEAGUE_IDS } from './pro/scope.js';
 import { collegeTeamOfWeek } from '../college/teamOfWeek.js';
 import { collegeReferee, collegeRefereeList, proReferee, proRefereeList } from '../referees.js';
+import { coachExtras, coachSections, enoughCoachGames, enoughProFacts, proCoachClubs, proCoachResults, proCoachResultsBody, proCoachSummary } from './coaches.js';
 import { conferenceTournaments, ncaaBracketFor } from '../college/tournaments.js';
 import { collegeCalendars, type CollegeCalendar } from '../college/calendar.js';
 import type { BracketTeam } from '../college/bracket.js';
@@ -73,7 +74,10 @@ export function makeExtraSeo(db: Db) {
         return { season, lists };
       }, { stale: LEADERS_STALE_MS });
     },
-    coach: (id: string) => q.coach(db, id),
+    async coach(id: string) {
+      const d = await q.coach(db, id);
+      return d ? { ...d, extras: await coachExtras(db, d) } : null;
+    },
     async proTeams() {
       const [m, w] = await Promise.all([pro.teamsList(db, { gender: 'm', scope: 'us' }), pro.teamsList(db, { gender: 'w', scope: 'us' })]);
       return { m, w };
@@ -82,7 +86,10 @@ export function makeExtraSeo(db: Db) {
       const [us, world, women] = await Promise.all([proElo(db, { gender: 'm', country: 'USA', limit: 50 }), proElo(db, { gender: 'm', limit: 50 }), proElo(db, { gender: 'w', country: 'USA', limit: 30 })]);
       return { us, world, women };
     },
-    proCoach: (id: number) => pro.proCoach(db, id),
+    async proCoach(id: number) {
+      const d = await pro.proCoach(db, id);
+      return d ? { ...d, results: await proCoachResults(db, d) } : null;
+    },
     /** The /rankings page's live RPI and Plaibook Elo (Division I, top 25 each, men's and women's). */
     collegeRatings() {
       return memo('seo:college-ratings', () => Promise.all((['m', 'w'] as const).map(async (gender) => {
@@ -115,8 +122,8 @@ export function makeExtraSeo(db: Db) {
       return { season, m: m!, w: w! };
     },
     /** The coaches and referees sitemap, the same rules as the pages' robots tags (2026-12-14): college head coaches
-     *  of the last two seasons; pro coaches at a club in the sitemap scope (src/seo/pro/scope.ts) with two or more
-     *  clubs or a trophy; pro referees with 10+ matches who work mostly in a scoped league; college referees with 5+. */
+     *  of the last two seasons with enough games in charge; pro coaches at a club in the sitemap scope
+     *  (src/seo/pro/scope.ts) with enough clubs and trophies (both limits in src/seo/coaches.ts); pro referees with 10+ matches who work mostly in a scoped league; college referees with 5+. */
     async sitemapCoaches(): Promise<SitemapEntry[]> {
       const season = Math.max(...(await selectAll<any>(db, 'college_coach_seasons', 'season', (qq) => qq.order('season', { ascending: false }).limit(1))).map((r) => r.season), 0);
       const scopeTeams = [...new Set((await selectAll<any>(db, 'pro_league_teams', 'team_id', (qq) => qq.in('league_id', SITEMAP_LEAGUE_IDS).gte('season', firstSitemapSeason()).order('team_id'))).map((r) => r.team_id as number))];
@@ -131,13 +138,18 @@ export function makeExtraSeo(db: Db) {
       ]);
       const clubs = new Map<number, Set<string>>();
       for (const r of career) { const k = clubs.get(r.coach_id) ?? new Set<string>(); k.add(String(r.team_id ?? r.team_name)); clubs.set(r.coach_id, k); }
-      const won = new Set(trophies.filter((t) => /^winner$/i.test(t.place ?? '')).map((t) => t.subject_id as number));
-      const pro = proIds.filter((id) => won.has(id) || (clubs.get(id)?.size ?? 0) >= 2).sort((a, b) => a - b);
+      const won = new Map<number, number>();
+      for (const t of trophies) if (/^winner$/i.test(t.place ?? '')) won.set(t.subject_id, (won.get(t.subject_id) ?? 0) + 1);
+      const pro = proIds.filter((id) => enoughProFacts(clubs.get(id)?.size ?? 0, won.get(id) ?? 0)).sort((a, b) => a - b);
       const [pr, cr] = await Promise.all([
         selectAll<any>(db, 'pro_referees', 'slug', (qq) => qq.gte('matches', 10).in('main_league', SITEMAP_LEAGUE_IDS).order('slug')).catch(() => []),
         selectAll<any>(db, 'college_referees', 'slug', (qq) => qq.gte('games', 5).order('slug')).catch(() => []),
       ]);
-      return [...[...new Set(c.map((r) => r.coach_id))].map((id) => ({ path: `/coaches/${id}` })), ...pro.map((id) => ({ path: `/pro/coaches/${id}` })),
+      const heads = await selectIn<any>(db, 'college_coach_seasons', 'coach_id,program_id,season', 'coach_id', [...new Set(c.map((r) => r.coach_id as string))], (qq) => qq.eq('is_head', true));
+      const stats = new Map((await selectIn<any>(db, 'college_team_season_stats', 'program_id,season,w,l,t', 'program_id', [...new Set(heads.map((h) => h.program_id as string))])).map((t) => [`${t.program_id}|${t.season}`, t]));
+      const records = new Map<string, any[]>();
+      for (const h of heads) records.set(h.coach_id, [...(records.get(h.coach_id) ?? []), stats.get(`${h.program_id}|${h.season}`)]);
+      return [...[...records].filter(([, rs]) => enoughCoachGames(rs)).map(([id]) => id).sort().map((id) => ({ path: `/coaches/${id}` })), ...pro.map((id) => ({ path: `/pro/coaches/${id}` })),
         ...pr.map((r) => ({ path: `/pro/referees/${r.slug}` })), ...cr.map((r) => ({ path: `/referees/${r.slug}` }))];
     },
   };
@@ -269,15 +281,14 @@ export function transfersBody(d: P<'transfers'>, ctx: HeadContext) {
   return wrapBody('rankings', [...college, { name: 'Transfers', path: '/transfers' }], `<h1>College Soccer Transfers ${esc(d.season)}</h1><p>Players found at a new school this season, matched across rosters by name, hometown and bio.</p>${lists}`);
 }
 
-/** Assistant-only college coaches (a name and a title, ~60 words) stay out of search; head coaches are indexed. */
-export const isIndexableCoach = (d: P<'coach'>) => d.seasons.some((s) => s.is_head);
+/** College pages go to search once the coach has enough games in charge; an assistant's is a name and a title. */
+export const isIndexableCoach = (d: P<'coach'>) => enoughCoachGames(d.seasons.filter((s) => s.is_head).map((s) => s.record));
 export function coachHead(d: P<'coach'>, id: string, ctx: HeadContext) {
   const s = d.seasons[0];
-  return withRobots(isIndexableCoach(d), page(ctx, `/coaches/${id}`, `${d.coach.name}${s?.program ? `, ${s.program.name} soccer` : ''}${SUFFIX}`, `${d.coach.name}: ${s?.title ?? 'coach'}${s?.program ? ` at ${s.program.name}` : ''}${d.head_record ? `, ${d.head_record.w}-${d.head_record.l}-${d.head_record.t} as head coach over ${d.head_record.seasons} seasons` : ''}.`, [...college, { name: d.coach.name, path: `/coaches/${id}` }]));
+  return withRobots(isIndexableCoach(d), page(ctx, `/coaches/${id}`, `${d.coach.name}${s?.program ? `, ${s.program.name} soccer` : ''}${SUFFIX}`, `${d.coach.name}: ${s?.title ?? 'coach'}${s?.program ? ` at ${s.program.name}` : ''}${d.head_record ? `, ${d.head_record.w}-${d.head_record.l}-${d.head_record.t} as head coach over ${many(d.head_record.seasons, 'season')}` : ''}.`, [...college, { name: d.coach.name, path: `/coaches/${id}` }]));
 }
 export function coachBody(d: P<'coach'>, id: string, ctx: HeadContext) {
-  const rows = d.seasons.map((s) => tr([n(s.season), s.program?.seo ? a(teamPath({ school_seo: s.program.seo, gender: s.program.gender }, s.season, ctx.currentSeason), s.program.name) : esc(s.program?.name ?? ''), esc(s.title ?? ''), s.record ? esc(`${s.record.w}-${s.record.l}-${s.record.t}`) : '']));
-  return wrapBody('team', [...college, { name: d.coach.name, path: `/coaches/${id}` }], `<h1>${esc(d.coach.name)}</h1>${d.head_record ? `<p>${esc(d.head_record.w)}-${esc(d.head_record.l)}-${esc(d.head_record.t)} as head coach over the ${esc(d.head_record.seasons)} seasons we hold.</p>` : ''}${table('Seasons', ['Season', 'Team', 'Title', 'Record'], rows)}`);
+  return wrapBody('team', [...college, { name: d.coach.name, path: `/coaches/${id}` }], `<h1>${esc(d.coach.name)}</h1>${coachSections(d, d.extras, ctx.currentSeason)}`);
 }
 
 // ---------- pro ----------
@@ -299,9 +310,8 @@ export function proRankingsBody(d: P<'proRankings'>) {
   return wrapBody('pro', [...proHome, { name: 'Rankings', path: '/pro/rankings' }], `<h1>Club Rankings: Plaibook Elo</h1><p>Our own rating, worked out from every club result since 2023 in every competition we follow.</p><h2>US men's clubs</h2>${t('US clubs', d.us.rows, false)}<h2>World</h2>${t('World', d.world.rows, true)}<h2>US women's clubs</h2>${t('US women\'s clubs', d.women.rows, false)}`);
 }
 
-/** A pro coach page is indexed with two or more clubs or a trophy; one club and nothing else is a single line. */
-export const isIndexableProCoach = (d: { career: { team: { id?: number | null; name: string } }[]; trophies: unknown[] }) =>
-  d.trophies.length > 0 || new Set(d.career.map((c) => c.team.id ?? c.team.name)).size >= 2;
+/** A pro coach page needs a few clubs or trophies: one club and nothing else is a single line. */
+export const isIndexableProCoach = (d: Pick<P<'proCoach'>, 'career' | 'trophies'>) => enoughProFacts(proCoachClubs(d), d.trophies.length);
 export function proCoachHead(d: P<'proCoach'>, id: number, ctx: HeadContext) {
   const now = d.career.find((c) => c.current);
   return withRobots(isIndexableProCoach(d), page(ctx, `/pro/coaches/${id}`, `${d.coach.name}${now ? `, ${now.team.name} coach` : ''}${SUFFIX}`, `${d.coach.name}${now ? `, in charge of ${now.team.name}` : ''}${d.trophies.length ? `, ${many(d.trophies.length, 'trophy').replace('trophys', 'trophies')} as coach` : ''}. Every club managed, with dates.`, [...proHome, { name: d.coach.name, path: `/pro/coaches/${id}` }]));
@@ -309,7 +319,7 @@ export function proCoachHead(d: P<'proCoach'>, id: number, ctx: HeadContext) {
 export function proCoachBody(d: P<'proCoach'>, id: number) {
   const career = d.career.map((c) => `<li>${c.team.slug ? a(proPaths.team(c.team.slug), c.team.name) : esc(c.team.name)}: ${esc(month(c.start) ?? 'unknown')} to ${esc(month(c.end) ?? 'now')}</li>`).join('');
   const trophies = d.trophies.map((t) => `<li>${esc(t.league)}${t.country ? `, ${esc(t.country)}` : ''} ${esc(t.season)}</li>`).join('');
-  return wrapBody('pro', [...proHome, { name: d.coach.name, path: `/pro/coaches/${id}` }], `<h1>${esc(d.coach.name)}</h1>${career ? `<h2>Career</h2><ul>${career}</ul>` : ''}${trophies ? `<h2>Trophies as coach</h2><ul>${trophies}</ul>` : ''}`);
+  return wrapBody('pro', [...proHome, { name: d.coach.name, path: `/pro/coaches/${id}` }], `<h1>${esc(d.coach.name)}</h1><p>${proCoachSummary(d).map(esc).join(' ')}</p>${career ? `<h2>Career</h2><ul>${career}</ul>` : ''}${trophies ? `<h2>Trophies as coach</h2><ul>${trophies}</ul>` : ''}${proCoachResultsBody(d, d.results)}`);
 }
 
 // ---------- referees ----------
